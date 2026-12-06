@@ -33,7 +33,9 @@ export async function GET(request: NextRequest) {
             id: true,
             poNumber: true,
             paymentType: true,
+            purchaseMethod: true,
             isCheckIssued: true,
+            onlinePurchase: { select: { amount: true, stage: true } },
             createdAt: true,
             receivingReports: {
               orderBy: { createdAt: 'desc' },

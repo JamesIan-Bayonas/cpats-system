@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { PRStatus, type Prisma } from '@prisma/client';
+import { PRStatus, Role, type Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '@/shared/prisma';
 import { authorizeRequest } from '@/shared/rbac';
@@ -11,8 +11,8 @@ import { ONLINE_PURCHASE_POLICY, ONLINE_PURCHASE_ROLES, OnlinePurchaseActionSche
 const querySchema = z.object({ poId: z.uuid().optional(), prId: z.uuid().optional(), page: z.coerce.number().int().min(1).max(100000).default(1) });
 const pageSize = 20;
 const select = {
-  id: true, poNumber: true, paymentType: true, isCheckIssued: true,
-  purchaseRequest: { select: { id: true, status: true, department: { select: { name: true, code: true } } } },
+  id: true, poNumber: true, paymentType: true, purchaseMethod: true, isCheckIssued: true,
+  purchaseRequest: { select: { id: true, status: true, itemsPayload: true, department: { select: { name: true, code: true } } } },
   documents: { where: { kind: 'ORDER_CONFIRMATION' }, orderBy: { createdAt: 'desc' }, take: 20, select: { id: true, fileName: true, filePath: true } },
   onlinePurchase: { include: {
     quoteDocument: { select: { fileName: true, filePath: true } },
@@ -37,10 +37,17 @@ export async function GET(request: NextRequest) {
     const scope = evidenceRecordScope(auth.user);
     if (!scope) throw new EvidenceError('This purchase order is unavailable to your account.', 403);
     const { poId, prId, page } = parsed.data;
-    const where = {
+    const submittedOrders = { onlinePurchase: { isNot: null } } satisfies Prisma.PurchaseOrderWhereInput;
+    const where: Prisma.PurchaseOrderWhereInput = {
       purchaseRequest: scope,
       ...(poId ? { id: poId } : {}), ...(prId ? { purchaseRequestId: prId } : {}),
-      OR: [{ purchaseRequest: { status: PRStatus.Awaiting_Check_Issuance }, isCheckIssued: false, paymentType: 'CASH_CHECK' as const }, { onlinePurchase: { isNot: null } }],
+      ...(auth.user.role === Role.Purchasing_Office ? {
+        OR: [
+          { purchaseRequest: { status: PRStatus.Awaiting_Check_Issuance }, isCheckIssued: false, paymentType: 'CASH_CHECK',
+            OR: [{ purchaseMethod: null }, { purchaseMethod: 'ONLINE_CASH' }] },
+          submittedOrders,
+        ],
+      } : submittedOrders),
     };
     const [data, total] = await Promise.all([
       prisma.purchaseOrder.findMany({ where, select, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], take: pageSize, skip: (page - 1) * pageSize }),
@@ -67,6 +74,7 @@ export async function POST(request: NextRequest) {
       const current = po.onlinePurchase;
       if ((current?.version ?? 0) !== input.version) throw new EvidenceError(WORKFLOW_CONFLICT_MESSAGE, 409);
       if (po.purchaseRequest.status !== PRStatus.Awaiting_Check_Issuance || po.paymentType !== 'CASH_CHECK') throw new EvidenceError('Only a pending cash/check PO can use this provisional online workflow.', 409);
+      if (!current && po.purchaseMethod && po.purchaseMethod !== 'ONLINE_CASH') throw new EvidenceError('Purchasing must select online cash when preparing the PO to use this workflow.', 409);
       if (current && current.policyVersion !== ONLINE_PURCHASE_POLICY.version) throw new EvidenceError('This plan uses a different provisional policy version. Ask the administrator to review it.', 409);
       let nextStage;
       try { nextStage = onlinePurchaseTransition(input.action, current?.stage ?? 'RETURNED', auth.user.role); }

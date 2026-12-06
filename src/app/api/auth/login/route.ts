@@ -5,12 +5,37 @@ import { LoginSchema } from '@/validation/auth.schema';
 import { signToken, SESSION_COOKIE_NAME, AuthUser } from '@/shared/session';
 import { verifyPassword } from '@/shared/password';
 
+function formRedirect(path: string) {
+  return new NextResponse(null, {
+    status: 303,
+    headers: { Location: path, 'Cache-Control': 'no-store' },
+  });
+}
+
 export async function POST(request: NextRequest) {
+  const contentType = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  const isForm = contentType === 'application/x-www-form-urlencoded';
+
   try {
-    const rawBody = await request.json();
+    let rawBody: unknown;
+    if (isForm) {
+      const fetchSite = request.headers.get('sec-fetch-site');
+      const origin = request.headers.get('origin');
+      // Browser fetch metadata still describes the public origin when a tunnel proxies the request.
+      const sameOrigin = fetchSite === 'same-origin' || (
+        !fetchSite && origin && URL.canParse(origin) && new URL(origin).host === request.headers.get('host')
+      );
+      if (!sameOrigin) return new NextResponse(null, { status: 403 });
+
+      const form = await request.formData();
+      rawBody = { email: form.get('email'), password: form.get('password') };
+    } else {
+      rawBody = await request.json();
+    }
     const validation = LoginSchema.safeParse(rawBody);
 
     if (!validation.success) {
+      if (isForm) return formRedirect('/login?signInError=invalid');
       return NextResponse.json(
         { success: false, errors: validation.error.format() },
         { status: 422 }
@@ -25,22 +50,8 @@ export async function POST(request: NextRequest) {
       include: { department: true },
     });
 
-    if (!user) {
-      return NextResponse.json(
-        { success: false, error: "AUTHENTICATION_FAILED: Invalid email or password." },
-        { status: 401 }
-      );
-    }
-
-    if (user.accountStatus !== 'Active') {
-      return NextResponse.json(
-        { success: false, error: 'AUTHENTICATION_FAILED: Invalid email or password.' },
-        { status: 401 }
-      );
-    }
-
-    const isPasswordValid = verifyPassword(password, user.passwordHash);
-    if (!isPasswordValid) {
+    if (!user || user.accountStatus !== 'Active' || !verifyPassword(password, user.passwordHash)) {
+      if (isForm) return formRedirect('/login?signInError=rejected');
       return NextResponse.json(
         { success: false, error: "AUTHENTICATION_FAILED: Invalid email or password." },
         { status: 401 }
@@ -63,10 +74,9 @@ export async function POST(request: NextRequest) {
       exp: Date.now() + 1000 * 60 * 60 * 12, // 12-hour session
     });
 
-    const response = NextResponse.json(
-      { success: true, data: authUserPayload },
-      { status: 200 }
-    );
+    const response = isForm
+      ? formRedirect('/dashboard')
+      : NextResponse.json({ success: true, data: authUserPayload }, { status: 200 });
 
     response.cookies.set({
       name: SESSION_COOKIE_NAME,
@@ -81,6 +91,7 @@ export async function POST(request: NextRequest) {
     return response;
   } catch (error: unknown) {
     console.error("CRITICAL AUTHENTICATION ENGINE FAILURE:", error);
+    if (isForm) return formRedirect('/login?signInError=unavailable');
     return NextResponse.json(
       { success: false, error: "Internal Authentication Exception." },
       { status: 500 }

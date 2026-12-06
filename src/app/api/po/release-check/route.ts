@@ -27,11 +27,16 @@ export async function POST(request: NextRequest) {
 
     const transactionResult = await prisma.$transaction(async (tx) => {
       const targetPO = await tx.purchaseOrder.findUnique({
-        where: { id: poId }
+        where: { id: poId },
+        include: { onlinePurchase: { select: { id: true } } }
       });
 
       if (!targetPO) {
         throw new Error("PURCHASE_ORDER_NOT_FOUND");
+      }
+
+      if (targetPO.purchaseMethod === 'ONLINE_CASH' || targetPO.onlinePurchase) {
+        return { onlineWorkflowRequired: true } as const;
       }
 
       if (targetPO.isCheckIssued) {
@@ -50,9 +55,17 @@ export async function POST(request: NextRequest) {
         throw new Error("INVALID_LIFECYCLE_STAGE");
       }
 
-      // Update PO payment modality and clearance flag
+      if (targetPO.purchaseMethod && targetPO.paymentType !== paymentType) {
+        return { paymentMethodMismatch: true } as const;
+      }
+      const unpricedCredit = targetPO.purchaseMethod === 'SUPPLIER_CREDIT';
+      if (unpricedCredit && items?.length) {
+        return { creditPricingUnavailable: true } as const;
+      }
+
+      // Earlier POs still allow Business Office to set the payment type at clearance.
       const updatedPO = await tx.purchaseOrder.update({
-        where: { id: poId, isCheckIssued: false, updatedAt: targetPO.updatedAt },
+        where: { id: poId, isCheckIssued: false, updatedAt: targetPO.updatedAt, onlinePurchase: { is: null }, purchaseMethod: targetPO.purchaseMethod ?? null },
         data: { 
           paymentType: paymentType as PaymentType,
           isCheckIssued: true 
@@ -83,7 +96,9 @@ export async function POST(request: NextRequest) {
         ? ` Total Billed Amount: ₱${totalBilledAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`
         : '';
 
-      const auditRemark = paymentType === 'CREDIT_TERMS'
+      const auditRemark = unpricedCredit
+        ? 'Financial clearance recorded under supplier credit. The PO has no recorded amount. Supplier billing is handled separately using the Statement of Account.'
+        : paymentType === 'CREDIT_TERMS'
         ? `Financial Clearance Authorized under CREDIT / CHARGE TERMS. Billing statement breakdown verified.${amountFormatted} Ready for cargo delivery.`
         : `Financial Check Released. Check Number Reference: [${checkNumber}]. Billing statement breakdown verified.${amountFormatted} Allocation balance drawn.`;
 
@@ -100,6 +115,15 @@ export async function POST(request: NextRequest) {
       return { record: updatedPO, auditLogId: auditLog.id };
     });
 
+    if ('onlineWorkflowRequired' in transactionResult) {
+      return NextResponse.json({ success: false, error: 'This PO uses the online cash workflow. Open Online cash purchases to review the amount and evidence before check release.' }, { status: 409 });
+    }
+    if ('paymentMethodMismatch' in transactionResult) {
+      return NextResponse.json({ success: false, error: 'The payment method differs from the one Purchasing saved on this PO. Refresh and review the saved method.' }, { status: 409 });
+    }
+    if ('creditPricingUnavailable' in transactionResult) {
+      return NextResponse.json({ success: false, error: 'Supplier-credit clearance does not accept PO prices. Record the terms and attach the Statement of Account when it arrives.' }, { status: 422 });
+    }
     await dispatchNotificationForAuditLog(transactionResult.auditLogId);
 
     return NextResponse.json({ success: true, data: transactionResult.record }, { status: 200 });

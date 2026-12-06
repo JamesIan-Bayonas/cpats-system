@@ -3,6 +3,8 @@ import { PRStatus, Role } from '@prisma/client';
 import { prisma } from '@/shared/prisma';
 import { authorizeRequest } from '@/shared/rbac';
 import { MonthlyReportQuerySchema } from '@/validation/monthly-report.schema';
+import { ONLINE_PURCHASE_STAGE_LABELS, type OnlinePurchaseStage } from '@/shared/online-purchase';
+import { PURCHASE_METHOD_LABELS } from '@/shared/purchase-method';
 import {
   buildMonthlyReportCsv,
   describeFinancialStatus,
@@ -38,6 +40,7 @@ export async function GET(request: NextRequest) {
       where: { createdAt: { gte: start, lt: end } },
       orderBy: { createdAt: 'asc' },
       include: {
+        onlinePurchase: { select: { amount: true, stage: true } },
         purchaseRequest: {
           select: {
             id: true,
@@ -46,7 +49,7 @@ export async function GET(request: NextRequest) {
             status: true,
             department: { select: { code: true, name: true } },
             auditLogs: {
-              where: { newState: PRStatus.Awaiting_Check_Issuance },
+              where: { newState: PRStatus.Awaiting_Check_Issuance, onlinePurchaseAction: null },
               orderBy: { createdAt: 'desc' },
               take: 1,
               select: { actor: { select: { email: true } } },
@@ -64,6 +67,8 @@ export async function GET(request: NextRequest) {
     const rows: MonthlyReportRow[] = purchaseOrders.map((po) => {
       const items = normalizeReportItems(po.purchaseRequest.itemsPayload);
       const receipt = po.receivingReports[0];
+      const onlineAmountPending = po.purchaseMethod === 'ONLINE_CASH' && !po.onlinePurchase;
+      const amountUnavailable = onlineAmountPending || po.purchaseMethod === 'SUPPLIER_CREDIT';
       return {
         poNumber: po.poNumber,
         transactionDate: formatManilaDate(po.createdAt),
@@ -73,9 +78,9 @@ export async function GET(request: NextRequest) {
         itemSummary: items.map((item) => `${item.itemName} (x${item.quantity})`).join(' | '),
         lineItemCount: items.length,
         totalQuantity: items.reduce((sum, item) => sum + item.quantity, 0),
-        totalAmount: items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0),
-        paymentType: describePaymentType(po.paymentType),
-        financialStatus: describeFinancialStatus(po.paymentType, po.isCheckIssued),
+        totalAmount: amountUnavailable ? null : po.onlinePurchase ? Number(po.onlinePurchase.amount) : items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0),
+        paymentType: po.purchaseMethod ? PURCHASE_METHOD_LABELS[po.purchaseMethod] : describePaymentType(po.paymentType),
+        financialStatus: po.onlinePurchase ? `${ONLINE_PURCHASE_STAGE_LABELS[po.onlinePurchase.stage as OnlinePurchaseStage] || po.onlinePurchase.stage} (provisional online)` : onlineAmountPending ? 'Awaiting Checkout Amount' : describeFinancialStatus(po.paymentType, po.isCheckIssued),
         workflowStatus: describeWorkflowStatus(po.purchaseRequest.status),
         receivingStatus: receipt ? `Received - ${receipt.condition}` : 'Pending Receipt',
         receivedDate: formatManilaDate(receipt?.createdAt || null),
@@ -86,7 +91,7 @@ export async function GET(request: NextRequest) {
 
     const monthLabel = getMonthLabel(month);
     const exportedAt = formatManilaDate(new Date());
-    const totalAmount = rows.reduce((sum, row) => sum + row.totalAmount, 0);
+    const totalAmount = rows.reduce((sum, row) => sum + (row.totalAmount ?? 0), 0);
     const totalQuantity = rows.reduce((sum, row) => sum + row.totalQuantity, 0);
     const receivedCount = rows.filter((row) => row.receivingStatus.startsWith('Received')).length;
 
