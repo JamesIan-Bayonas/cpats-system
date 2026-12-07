@@ -493,7 +493,7 @@ export default function NewPurchaseRequestPage() {
     );
   }
 
-  const modeTitle = returnedRequestId ? 'Correct returned request' : sourceDeclineId ? 'New request from declined record' : 'New purchase request';
+  const modeTitle = returnedRequestId ? 'Correct returned request' : sourceDeclineId ? 'New request from declined record' : 'REQUITION AND ISSUE VOUCHER';
   const submitLabel = returnedRequestId ? 'Resubmit corrected request' : 'Submit purchase request';
   const nextStep = returnedRequestId
     ? 'Your corrections update this request and return it to the Business Office for review.'

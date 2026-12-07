@@ -37,6 +37,7 @@ export const WORKFLOW_GUIDES: Record<Role, WorkflowGuide> = {
       { question: 'Is my decision history the current request status?', answer: 'No. History shows your recorded evaluation. A request may have moved to another office since then. Check both the Business decision and current status; history entries do not authorize another decision.' },
       { question: 'What can happen after an Admin return?', answer: 'For an eligible Admin-returned request, Business can record a revised evaluation and send it back to Admin. The Requesting Office can also correct and resubmit the returned request. Check the current status before saving; if it has changed, follow the stale-record message.' },
       { question: 'Does financial clearance reconcile an invoice automatically?', answer: 'No. This action records the current payment modality, clearance and billing information and advances the request to Ready for Purchase. The Receiving Custodian records the supplier invoice during receiving. Invoice visibility is not automatic PO, receipt and invoice matching.' },
+      { question: 'Where can I review Purchasing’s supporting files?', answer: 'Select the PO in Financial clearance and open its PO supporting documents. Order confirmations, delivery evidence, signed forms and a supplier Statement of Account (SOA) appear with their uploader and saved date. These attachments are supporting evidence for your review.' },
     ],
   },
   [Role.Admin_Office]: {
@@ -59,6 +60,8 @@ export const WORKFLOW_GUIDES: Record<Role, WorkflowGuide> = {
       { question: 'What happens after I create a purchase order?', answer: 'The request moves to Business Office financial clearance. Creating a PO does not record a delivery or close the request.' },
       { question: 'Is the order QR code an individual asset label?', answer: 'No. The order QR identifies the entire purchase order for receiving lookup. Individual equipment labels are registered separately by the Receiving Custodian after a receiving report is saved.' },
       { question: 'Can I register equipment from the Asset register?', answer: 'Purchasing can inspect permitted asset records and labels. Individual asset registration belongs to the Receiving Custodian.' },
+      { question: 'Where do I keep order confirmations and delivery paperwork?', answer: 'Open Track orders, choose View details, and use PO supporting documents. Purchasing and Receiving can attach online order confirmations, delivery receipts, claim slips, supplier Statements of Account (SOA), and signed RR or MR copies. Saved files retain their uploader and date. Financial and receiving decisions remain in their existing workspaces.' },
+      { question: 'Does credit mean a credit card?', answer: 'Supplier credit means the supplier is paid later, commonly after issuing a Statement of Account (SOA). Online purchases funded through a purchaser check are cash/check purchases. The current payment controls use Cash / Check and Credit Terms. Confirm local cash and liquidation details with Business Office.' },
     ],
   },
   [Role.Receiving_Custodian]: {
@@ -72,6 +75,7 @@ export const WORKFLOW_GUIDES: Record<Role, WorkflowGuide> = {
       { question: 'What happens if the delivery is damaged?', answer: 'Select Damaged and describe the issue. In the current system, finalizing still changes the request to Received and Closed. Damage remains recorded in history, but CPATS does not track a supplier return, replacement or resolution. Confirm the office’s handling procedure before finalizing; a closed request does not prove the damage was resolved.' },
       { question: 'Can I record a partial delivery separately?', answer: 'The current intake records a condition for the order and closes the request. It does not record per-item delivered quantities or manage a partial-delivery balance. Do not interpret a receiving report as proof that a partial-delivery issue has been resolved.' },
       { question: 'How do I label individual equipment?', answer: 'After saving the receiving report, use Asset register to select the order, item line and physical units. Enter known serial numbers and generate individual labels. Each unit label is separate from the order QR.' },
+      { question: 'Can I attach a supplier statement after receiving?', answer: 'Yes. Open Receiving history, select the saved inspection, and use PO supporting documents to attach a Statement of Account (SOA), delivery or claim slip, or signed RR/MR. A supplier SOA may arrive after the goods. Uploading it records supporting evidence; payment processing remains with Business Office.' },
     ],
   },
   [Role.Global_Auditor]: {

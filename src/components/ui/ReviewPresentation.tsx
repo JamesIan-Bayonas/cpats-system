@@ -7,8 +7,8 @@ import { waitingTimeLabel } from '@/shared/queue-insights';
 import { WaitingTime } from './QueueFilters';
 import styles from './review-presentation.module.css';
 
-export function ReviewPreviewCard({ task, selected, onSelect }: {
-  task: QueueTask; selected: boolean; onSelect: (id: string) => void;
+export function ReviewPreviewCard({ task, selected, onSelect, reviewCue, wrapTitle }: {
+  task: QueueTask; selected: boolean; onSelect: (id: string) => void; reviewCue?: string; wrapTitle?: boolean;
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -21,11 +21,12 @@ export function ReviewPreviewCard({ task, selected, onSelect }: {
     : task.timing ? waitingTimeLabel(task.timing, now).replace('In current stage: ', 'Waiting ') : task.status?.replaceAll('_', ' ') || 'Awaiting review';
   const tone = label === 'Approved' ? 'approved' : label === 'Declined' ? 'declined' : 'waiting';
   const Icon = label === 'Approved' ? CheckCircle2 : label === 'Declined' ? XCircle : label === 'Returned' ? Undo2 : Clock3;
-  return <button type="button" className={styles.card} aria-pressed={selected}
-    aria-label={`${task.title} · ${label} · ${task.dateLabel}`} onClick={() => onSelect(task.id)}>
+  return <button type="button" className={styles.card} data-wrap-title={wrapTitle || undefined} aria-pressed={selected}
+    aria-label={`${task.title} · ${reviewCue ? reviewCue + ' · ' : ''}${label} · ${task.dateLabel}`} onClick={() => onSelect(task.id)}>
     <span className={styles.title} title={task.title}>{task.title}</span>
     <span className={styles.meta}><span className={styles.office} title={task.department}>{task.officeCode || task.department?.split(' · ')[0] || task.subtitle.split(/[•·]/)[0].trim()}</span>
       <span className={`${styles.badge} ${styles[tone]}`}><Icon size={12} aria-hidden="true" /><span>{label}</span></span></span>
+    {reviewCue && <span className="text-xs font-semibold">{reviewCue}</span>}
     <span className={styles.footer}><time dateTime={task.dateTime || task.createdAt}>{task.dateLabel}</time><span title={task.id}>Ref …{task.id.slice(-8)}</span></span>
   </button>;
 }

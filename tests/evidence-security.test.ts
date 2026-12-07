@@ -112,3 +112,17 @@ test('download endpoint denies guests and foreign files and serves authorized ev
   assert.equal(response.status, 200); assert.equal(response.headers.get('cache-control'), 'private, no-store'); assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
 });
+
+test('PO supporting files follow linked request visibility and keep foreign departments out', async () => {
+  records.splice(0); drafts.splice(0);
+  const reference = await evidence.saveEvidence(image(), { ...owner, id: 'purchaser', role: Role.Purchasing_Office });
+  const name = evidence.uploadReferenceName(reference)!;
+  records.push({ id: 'request', departmentId: 'A', status: PRStatus.Received_and_Closed,
+    auditLogs: [{ actor: { role: Role.Admin_Office } }], purchaseOrders: [{ documents: [{ filePath: reference }], receivingReports: [] }] });
+  for (const role of [Role.Requesting_Office, Role.Business_Office, Role.Admin_Office, Role.Receiving_Custodian, Role.Purchasing_Office, Role.Global_Auditor]) {
+    assert.equal(await evidence.canAccessEvidence(name, { ...owner, id: 'reader', role }), true, role);
+  }
+  assert.equal(await evidence.canAccessEvidence(name, { ...owner, id: 'foreign', departmentId: 'B' }), false);
+  assert.equal(await evidence.canAccessEvidence(name, { ...owner, id: 'system', role: Role.System_Administrator }), false);
+  records.splice(0);
+});

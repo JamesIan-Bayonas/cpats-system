@@ -7,8 +7,10 @@ import { describeSubmissionIssue, SubmissionResponseError, type SubmissionIssue 
 import { actionFeedback, submissionFeedbackError } from '@/components/ui/action-feedback';
 
 import React, { useState, useEffect, useRef, useTransition } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Role, PRStatus } from '@prisma/client';
+import { ChevronDown } from 'lucide-react';
+import { Role, PRStatus, type PurchaseMethod } from '@prisma/client';
 import { AuthUser } from '@/shared/session';
 import QRCodeSVG from '@/components/ui/QRCodeSVG';
 import PrintQrLabels from '@/components/ui/PrintQrLabels';
@@ -28,6 +30,7 @@ import {
 } from '@/components/purchasing/PurchasingUI';
 import { deriveItemSummaryTitle } from '@/components/ui/WorkflowUI';
 import { normalizeReportItems } from '@/shared/monthly-report';
+import { PURCHASE_METHODS, PURCHASE_METHOD_LABELS } from '@/shared/purchase-method';
 import '@/components/purchasing/po-preparation-workspace.css';
 
 interface ZodSubErrors {
@@ -37,7 +40,14 @@ interface ZodSubErrors {
 interface ZodFormErrors {
   purchaseRequestId?: ZodSubErrors;
   poNumber?: ZodSubErrors;
+  purchaseMethod?: ZodSubErrors;
 }
+
+const paymentGuidance: Record<PurchaseMethod, string> = {
+  LOCAL_CASH: 'Business Office records financial clearance and the check for this local purchase.',
+  ONLINE_CASH: 'After saving the PO, open its checkout, attach the screenshot under PO supporting documents, then submit it with the final amount for Business Office review.',
+  SUPPLIER_CREDIT: 'Business Office records financial clearance. Add the supplier’s Statement of Account to the PO’s supporting documents when it arrives.',
+};
 
 interface ApprovedPRQueueNode {
   id: string;
@@ -47,6 +57,40 @@ interface ApprovedPRQueueNode {
   createdAt: string;
   auditLogs?: import('@/shared/queue-insights').QueueTiming['auditLogs'];
   department: { code: string; name: string };
+}
+
+interface PendingOnlineCheckout {
+  id: string;
+  poNumber: string;
+  purchaseRequestId: string;
+  purchaseRequest: { department: { code: string } };
+}
+
+function SavedCheckoutPanel({ orders, initiallyOpen }: {
+  orders: PendingOnlineCheckout[];
+  initiallyOpen: boolean;
+}) {
+  return (
+    <section aria-labelledby="pending-checkouts-title" className="po-saved-checkouts min-w-0 rounded-xl border border-slate-200 bg-white px-4 py-2">
+      <details className="group min-w-0" open={initiallyOpen}>
+        <summary className="flex min-h-11 cursor-pointer items-center gap-2 py-2 text-slate-950">
+          <ChevronDown aria-hidden="true" className="size-4 shrink-0 -rotate-90 text-emerald-800 group-open:rotate-0" />
+          <h2 id="pending-checkouts-title" className="min-w-0 font-semibold">Saved online checkouts</h2>
+        </summary>
+        <p className="text-sm leading-5 text-slate-600">Submit the final amount and screenshot to send a saved PO to Business Office.</p>
+        <ul className="mt-3 grid min-w-0 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {orders.map(po => (
+            <li key={po.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-sm">
+              <p className="min-w-0 wrap-anywhere py-2"><strong>{po.poNumber}</strong> · {po.purchaseRequest.department.code}</p>
+              <Link href={`/dashboard/po/online?poId=${po.id}`} aria-label={`Continue checkout for ${po.poNumber}`}
+                className="inline-flex min-h-11 items-center font-semibold text-emerald-800 underline">Continue checkout</Link>
+            </li>
+          ))}
+        </ul>
+      </details>
+      <Link href="/dashboard/po/online" className="inline-flex min-h-11 items-center py-2 text-sm font-semibold text-emerald-800 underline">View all online cash purchases</Link>
+    </section>
+  );
 }
 
 function SparkIcon({ className = 'size-4 shrink-0' }: { className?: string }) {
@@ -62,16 +106,21 @@ export default function NewPurchaseOrderPage() {
 
   const [purchaseRequestId, setPurchaseRequestId] = useState<string>('');
   const [poNumber, setPoNumber] = useState<string>('');
+  const [numberSuggested, setNumberSuggested] = useState(false);
+  const [purchaseMethod, setPurchaseMethod] = useState<PurchaseMethod | ''>('');
   const [custodyConfirmed, setCustodyConfirmed] = useState<boolean>(false);
 
   const [createdPoDetails, setCreatedPoDetails] = useState<{
+    id: string;
     poNumber: string;
     qrCodeToken: string;
+    purchaseMethod: PurchaseMethod;
     departmentCode?: string;
     prId?: string;
   } | null>(null);
 
   const [purchasingQueue, setPurchasingQueue] = useState<ApprovedPRQueueNode[]>([]);
+  const [pendingOnlineCheckouts, setPendingOnlineCheckouts] = useState<PendingOnlineCheckout[]>([]);
   const [queueLoading, setQueueLoading] = useState<boolean>(true);
 
   const [submissionIssue, setSubmissionIssue] = useState<SubmissionIssue | null>(null);
@@ -79,17 +128,14 @@ export default function NewPurchaseOrderPage() {
   const [validationErrors, setValidationErrors] = useState<ZodFormErrors | null>(null);
   const [transactionSuccess, setTransactionSuccess] = useState<string | null>(null);
   const notificationTargetHandled = useRef(false);
-  const actionsRef = useRef<HTMLDivElement>(null);
-  const guard = useUnsavedChanges(!!poNumber || custodyConfirmed, { enabled: !userLoading && activeUser?.role === Role.Purchasing_Office, blocked: isPending && !!purchaseRequestId });
+  const savedPoRef = useRef<HTMLElement>(null);
+  const guard = useUnsavedChanges(!!poNumber || !!purchaseMethod || custodyConfirmed, { enabled: !userLoading && activeUser?.role === Role.Purchasing_Office, blocked: isPending && !!purchaseRequestId });
 
   useEffect(() => {
-    const bar = actionsRef.current, form = bar?.closest('form');
-    if (!bar || !form) return;
-    const measure = () => form.style.setProperty('--po-action-height', `${bar.getBoundingClientRect().height}px`);
-    const observer = new ResizeObserver(measure);
-    observer.observe(bar); measure();
-    return () => { observer.disconnect(); form.style.removeProperty('--po-action-height'); };
-  }, [userLoading]);
+    if (!createdPoDetails) return;
+    savedPoRef.current?.focus({ preventScroll: true });
+    savedPoRef.current?.scrollIntoView({ block: 'start' });
+  }, [createdPoDetails]);
 
   const syncPurchasingQueue = async (userRole: Role) => {
     try {
@@ -103,19 +149,26 @@ export default function NewPurchaseOrderPage() {
         const activeTasks = (resData.data || []).filter(
           (item: ApprovedPRQueueNode) => item.status === PRStatus.Approved_Awaiting_PO
         );
+        const pending: PendingOnlineCheckout[] = resData.pendingOnlineCheckouts || [];
         setPurchasingQueue(activeTasks);
+        setPendingOnlineCheckouts(pending);
         if (!notificationTargetHandled.current) {
           notificationTargetHandled.current = true;
           const targetId = new URLSearchParams(window.location.search).get('prId');
           if (targetId) {
             const target = activeTasks.find((item: ApprovedPRQueueNode) => item.id === targetId);
             if (target) setPurchaseRequestId(target.id);
-            else setRuntimeError('This request is no longer awaiting PO preparation. Its workflow status may have changed.');
+            else if (!pending.some(po => po.purchaseRequestId === targetId)) {
+              setRuntimeError('This request is no longer awaiting PO preparation. Check online purchases or Track Orders for its next step.');
+            }
           }
         }
+      } else {
+        setRuntimeError('The Purchasing queues could not be loaded. Refresh to try again.');
       }
     } catch (err) {
       console.error('Queue sync failed:', err);
+      setRuntimeError('The Purchasing queues could not be loaded. Refresh to try again.');
     } finally {
       setQueueLoading(false);
     }
@@ -155,6 +208,10 @@ export default function NewPurchaseOrderPage() {
       setRuntimeError('You must confirm custody and preparation of the Purchase Order before proceeding.');
       return;
     }
+    if (!purchaseMethod) {
+      setValidationErrors({ purchaseMethod: { _errors: ['Choose a payment method for this purchase order.'] } });
+      return;
+    }
 
     const selectedPR = purchasingQueue.find((node) => node.id === purchaseRequestId);
 
@@ -164,7 +221,7 @@ export default function NewPurchaseOrderPage() {
         const response = await fetch('/api/po/create', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ purchaseRequestId, poNumber }),
+          body: JSON.stringify({ purchaseRequestId, poNumber, purchaseMethod }),
         });
 
         const result = await response.json();
@@ -179,18 +236,24 @@ export default function NewPurchaseOrderPage() {
 
         committed = true;
         guard.clear();
-        actionFeedback('Purchase Order prepared', `Order ${result.data.poNumber} was sent to Business Office for financial clearance.`);
+        const nextStep = purchaseMethod === 'ONLINE_CASH'
+          ? 'Submit the final checkout amount and screenshot for Business Office review.'
+          : 'Business Office can now record financial clearance.';
+        actionFeedback('Purchase Order prepared', nextStep);
         setCreatedPoDetails({
+          id: result.data.id,
           poNumber: result.data.poNumber,
           qrCodeToken: result.data.qrCodeToken,
+          purchaseMethod,
           departmentCode: selectedPR?.department.code || 'DMC',
           prId: purchaseRequestId,
         });
 
-        setTransactionSuccess(`Purchase Order [${poNumber}] saved. Business Office can now record financial clearance.`);
+        setTransactionSuccess(`Purchase Order [${result.data.poNumber}] saved. ${nextStep}`);
         
         setPurchaseRequestId('');
         setPoNumber('');
+        setPurchaseMethod('');
         setCustodyConfirmed(false);
         
         await syncPurchasingQueue(activeUser.role);
@@ -234,22 +297,21 @@ export default function NewPurchaseOrderPage() {
 
   const selectedRequest = purchasingQueue.find((task) => task.id === purchaseRequestId);
   const selectedItems = normalizeReportItems(selectedRequest?.itemsPayload);
+  const savesForCheckout = purchaseMethod === 'ONLINE_CASH';
 
   return (
     <PageShell className="po-preparation-page">
       <StageHeader
-        eyebrow="Step 4-A of 6 · PO Preparation & Tag Generation"
         title="Prepare purchase order"
-        description="Select an approved request, assign its PO number, and confirm document custody before sending it to Business Office for financial clearance."
+        description="Choose an approved request to prepare a PO, or resume a saved online checkout."
         meta={{ label: 'Signed in as', value: activeUser.email }}
       />
 
       <SubmissionFeedback issue={submissionIssue} />
       {runtimeError && (!submissionIssue || runtimeError !== submissionIssue.message) && <ErrorBanner>{runtimeError}</ErrorBanner>}
-      {transactionSuccess && <SuccessBanner>{transactionSuccess}</SuccessBanner>}
-
       {createdPoDetails && (
-        <div className="min-w-0 rounded-xl border border-emerald-200 bg-white p-5 text-slate-900 shadow-xs sm:p-6">
+        <section ref={savedPoRef} tabIndex={-1} aria-labelledby="po-saved-heading" className="min-w-0 space-y-4 rounded-xl border border-emerald-200 bg-white p-4 text-slate-900 shadow-xs sm:p-6">
+          {transactionSuccess && <SuccessBanner>{transactionSuccess}</SuccessBanner>}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-6">
             <div className="w-full min-w-0 space-y-2 text-center sm:flex-1 sm:text-left">
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
@@ -260,7 +322,9 @@ export default function NewPurchaseOrderPage() {
                   Dept: {createdPoDetails.departmentCode}
                 </span>
               </div>
-              <h3 className="mt-3 break-words text-2xl font-semibold tracking-tight text-slate-950 [overflow-wrap:anywhere]">{createdPoDetails.poNumber}</h3>
+              <h2 id="po-saved-heading" className="mt-3 wrap-anywhere text-xl font-semibold tracking-tight text-slate-950">PO reference · {createdPoDetails.poNumber}</h2>
+              <p className="text-sm text-slate-700">{PURCHASE_METHOD_LABELS[createdPoDetails.purchaseMethod]}</p>
+              {createdPoDetails.purchaseMethod === 'ONLINE_CASH' && <Link href={`/dashboard/po/online?poId=${createdPoDetails.id}`} className="inline-flex min-h-11 items-center text-sm font-semibold text-emerald-800 underline">Submit checkout amount and screenshot</Link>}
               <p className="text-xs text-slate-600 font-mono break-all max-w-md">
                 PO reference token: <span className="text-slate-800 font-medium">{createdPoDetails.qrCodeToken}</span>
               </p>
@@ -276,7 +340,11 @@ export default function NewPurchaseOrderPage() {
             </div>
           </div>
           <p className="mt-4 text-sm leading-6 text-slate-600">This QR identifies the whole order. Print it with the delivery paperwork so Receiving can find the PO. Individual equipment labels are registered after inspection and receipt.</p>
-        </div>
+        </section>
+      )}
+
+      {pendingOnlineCheckouts.length > 0 && (
+        <SavedCheckoutPanel orders={pendingOnlineCheckouts} initiallyOpen={purchasingQueue.length === 0} />
       )}
 
       <ReviewWorkspace
@@ -284,74 +352,89 @@ export default function NewPurchaseOrderPage() {
         queueTitle="Approved request queue"
         tasks={queueTasks}
         loading={queueLoading}
-        emptyMessage="No approved requests are currently waiting for PO generation."
+        emptyMessage={pendingOnlineCheckouts.length > 0
+          ? 'No requests are ready for a new PO. You can continue a saved online checkout above.'
+          : 'No approved requests are waiting for PO preparation.'}
         selectedId={purchaseRequestId}
-        onSelect={(id) => guard.request(() => setPurchaseRequestId(id))}
+        onSelect={(id) => guard.request(() => {
+          if (id !== purchaseRequestId) setPurchaseMethod('');
+          setPurchaseRequestId(id);
+        })}
         selectionLabel="Preparing purchase order"
         selectedTaskLabel="Purchase order preparation"
       >
         <form onSubmit={handlePurchaseOrderGeneration} className="po-preparation-form space-y-6 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
-          <section aria-label="Selected request overview" className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:p-5">
-            <p className="text-xs font-medium text-emerald-800">{purchaseRequestId ? 'Approved request' : 'Start with an approved request'}</p>
-            <h2 className="mt-2 break-words text-lg font-semibold leading-7 text-slate-950 [overflow-wrap:anywhere]">{queueTasks.find((task) => task.id === purchaseRequestId)?.title || 'Choose a request from the queue'}</h2>
-            {selectedRequest && <>
-              <p className="mt-2 break-words text-sm leading-6 text-slate-600 [overflow-wrap:anywhere]">{selectedRequest.department.name}</p>
-              <div className="mt-4 border-t border-slate-200 pt-4"><h3 className="text-sm font-medium text-slate-800">Reason for the request</h3><p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-600 [overflow-wrap:anywhere]">{selectedRequest.justification}</p></div>
-              {selectedItems.length > 0 && <details className="mt-4 border-t border-slate-200 pt-2">
-                <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-slate-800 focus-visible:outline-2 focus-visible:outline-emerald-700">Approved items · {selectedItems.length} line item{selectedItems.length === 1 ? '' : 's'}</summary>
-                <ul className="mt-2 space-y-2">{selectedItems.map((item, index) => <li key={index} className="flex min-w-0 flex-col gap-1 rounded-lg border border-slate-200 bg-white p-3 text-sm sm:flex-row sm:justify-between">
-                  <span className="min-w-0 break-words leading-6 text-slate-800 [overflow-wrap:anywhere]">{item.itemName}</span><span className="shrink-0 font-medium text-slate-700">Quantity: {item.quantity}</span>
-                </li>)}</ul>
-              </details>}
-            </>}
-            {!purchaseRequestId && <p className="mt-2 text-sm leading-6 text-slate-600">The saved request reference and details will appear here. PO preparation sends the request to Business Office for payment clearance.</p>}
+          <section aria-label="Selected request overview" className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-4">
+            <h2 className="font-semibold text-slate-950">{selectedRequest ? 'PO details' : 'Choose an approved request'}</h2>
+            {selectedRequest ? (
+              <>
+                <p className="mt-1 wrap-anywhere text-sm leading-5 text-slate-600">{selectedRequest.department.name}</p>
+                <details className="group mt-2 border-t border-slate-200">
+                  <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-emerald-800">
+                    <span className="inline-flex items-center gap-2"><ChevronDown aria-hidden="true" className="size-4 shrink-0 -rotate-90 group-open:rotate-0" />Request details</span>
+                  </summary>
+                  <h3 className="text-sm font-medium text-slate-800">Reason for the request</h3>
+                  <p className="mt-1 wrap-anywhere whitespace-pre-wrap text-sm leading-6 text-slate-600">{selectedRequest.justification}</p>
+                  {selectedItems.length > 0 && (
+                    <>
+                      <h3 className="mt-4 text-sm font-medium text-slate-800">Approved items ({selectedItems.length})</h3>
+                      <ul className="mt-2 space-y-2">
+                        {selectedItems.map((item, index) => (
+                          <li key={index} className="flex min-w-0 flex-col gap-1 rounded-lg border border-slate-200 bg-white p-3 text-sm sm:flex-row sm:justify-between">
+                            <span className="min-w-0 wrap-anywhere leading-6 text-slate-800">{item.itemName}</span>
+                            <span className="shrink-0 font-medium text-slate-700">Quantity: {item.quantity}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </details>
+              </>
+            ) : <p className="mt-1 text-sm leading-5 text-slate-600">Select a request from the queue to see its details and start the PO.</p>}
           </section>
-          <div className="po-preparation-reference">
-            <FieldLabel htmlFor="po-request-reference">Request reference</FieldLabel>
-            <input
-              type="text"
-              required
-              readOnly
-              id="po-request-reference"
-              aria-invalid={!!validationErrors?.purchaseRequestId}
-              aria-describedby={validationErrors?.purchaseRequestId ? "po-request-error" : undefined}
-              className={`${inputClass(!!validationErrors?.purchaseRequestId)} font-mono bg-slate-100 text-slate-600 cursor-not-allowed`}
-              placeholder="Select an approved request from the list..."
-              value={purchaseRequestId}
-            />
-            {validationErrors?.purchaseRequestId?._errors && (
-              <FieldError id="po-request-error">{validationErrors.purchaseRequestId._errors[0]}</FieldError>
+
+          <div>
+            <FieldLabel htmlFor="po-number">Purchase order number <span className="text-rose-700">*</span></FieldLabel>
+            <div className="flex min-w-0 flex-col items-start gap-2 sm:flex-row">
+              <input
+                type="text"
+                required
+                className={`${inputClass(!!validationErrors?.poNumber)} min-w-0 flex-1 font-mono`}
+                id="po-number"
+                aria-invalid={!!validationErrors?.poNumber}
+                aria-describedby={validationErrors?.poNumber ? 'po-number-error' : undefined}
+                placeholder="e.g., PO-2026-8891"
+                value={poNumber}
+                onChange={(event) => { setPoNumber(event.target.value); setNumberSuggested(false); }}
+              />
+              <button
+                type="button"
+                onClick={() => { handleGeneratePoNumber(); setNumberSuggested(true); }}
+                className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+              >
+                <SparkIcon className="size-3.5 shrink-0" />
+                Suggest PO number
+              </button>
+            </div>
+            <div role="status" className="text-sm text-emerald-800">
+              {numberSuggested && poNumber && <p className="mt-2">Suggested {poNumber}. You can edit it.</p>}
+            </div>
+            {validationErrors?.poNumber?._errors && (
+              <FieldError id="po-number-error">{validationErrors.poNumber._errors[0]}</FieldError>
             )}
           </div>
 
           <div>
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <FieldLabel htmlFor="po-number">Purchase order number <span className="text-rose-700">*</span></FieldLabel>
-              <button
-                type="button"
-                onClick={handleGeneratePoNumber}
-                className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <SparkIcon className="size-3.5 shrink-0" />
-                  <span>Suggest PO number</span>
-                </span>
-              </button>
-            </div>
-            <input
-              type="text"
-              required
-              className={`${inputClass(!!validationErrors?.poNumber)} font-mono`}
-              id="po-number"
-              aria-invalid={!!validationErrors?.poNumber}
-              aria-describedby={validationErrors?.poNumber ? "po-number-error" : undefined}
-              placeholder="e.g., PO-2026-8891"
-              value={poNumber}
-              onChange={(e) => setPoNumber(e.target.value)}
-            />
-            {validationErrors?.poNumber?._errors && (
-              <FieldError id="po-number-error">{validationErrors.poNumber._errors[0]}</FieldError>
-            )}
+            <FieldLabel htmlFor="po-payment-method">Payment method <span className="text-rose-700">*</span></FieldLabel>
+            <select id="po-payment-method" required className={inputClass(!!validationErrors?.purchaseMethod)}
+              aria-invalid={Boolean(validationErrors?.purchaseMethod)}
+              aria-describedby={validationErrors?.purchaseMethod ? 'po-payment-error' : purchaseMethod ? 'po-payment-help' : undefined}
+              value={purchaseMethod} onChange={(event) => setPurchaseMethod(event.target.value as PurchaseMethod | '')}>
+              <option value="">Choose a payment method</option>
+              {PURCHASE_METHODS.map(method => <option key={method} value={method}>{PURCHASE_METHOD_LABELS[method]}</option>)}
+            </select>
+            {purchaseMethod && <p id="po-payment-help" className="mt-2 text-sm text-slate-600">{paymentGuidance[purchaseMethod]}</p>}
+            {validationErrors?.purchaseMethod?._errors && <FieldError id="po-payment-error">{validationErrors.purchaseMethod._errors[0]}</FieldError>}
           </div>
 
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
@@ -367,10 +450,35 @@ export default function NewPurchaseOrderPage() {
             />
           </div>
 
-          <div ref={actionsRef} className="po-preparation-actions space-y-4 border-t border-slate-200 pt-5">
-            <p className="text-sm leading-6 text-slate-600">After preparation, Business Office records the payment method and financial clearance.</p>
-            <ActionButton className="w-full sm:w-auto" type="submit" disabled={isPending}>
-              {isPending ? 'Preparing PO & Tag...' : 'Prepare PO & asset tag'}
+          <div className="po-preparation-reference">
+            <FieldLabel htmlFor="po-request-reference">Request reference</FieldLabel>
+            <input
+              type="text"
+              required
+              readOnly
+              id="po-request-reference"
+              aria-invalid={!!validationErrors?.purchaseRequestId}
+              aria-describedby={validationErrors?.purchaseRequestId ? "po-request-error" : undefined}
+              className={`${inputClass(!!validationErrors?.purchaseRequestId)} font-mono text-slate-600`}
+              placeholder="Select an approved request from the list..."
+              value={purchaseRequestId}
+            />
+            {validationErrors?.purchaseRequestId?._errors && (
+              <FieldError id="po-request-error">{validationErrors.purchaseRequestId._errors[0]}</FieldError>
+            )}
+          </div>
+          <div className="po-preparation-actions flex flex-col items-start gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="min-w-0 text-sm leading-5 text-slate-600" aria-live="polite">
+              {savesForCheckout
+                ? 'Save the PO and its QR reference. Submit the checkout separately for Business Office review.'
+                : purchaseMethod
+                  ? 'Save the PO and its QR reference for Business Office financial clearance.'
+                  : 'The payment method determines what happens after you prepare the PO.'}
+            </p>
+            <ActionButton className="w-full shrink-0 sm:w-auto" type="submit" disabled={isPending}>
+              {isPending ? 'Saving purchase order…'
+                : savesForCheckout ? 'Save PO for checkout'
+                  : purchaseMethod ? 'Prepare PO for clearance' : 'Prepare PO'}
             </ActionButton>
           </div>
         </form>

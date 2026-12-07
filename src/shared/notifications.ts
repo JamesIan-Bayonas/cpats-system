@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { EmailOutboxStatus, PRStatus, Role } from '@prisma/client';
 import { prisma } from '@/shared/prisma';
 import { getEmailDeliveryMode, sendEmail } from '@/shared/email';
+import { onlinePurchaseNotice } from '@/shared/online-purchase';
 
 const NOTIFICATION_TARGETS: Partial<Record<PRStatus, { role: Role; title: string; actionPath: string }>> = {
   [PRStatus.Pending_Business_Approval]: {
@@ -21,7 +22,7 @@ const NOTIFICATION_TARGETS: Partial<Record<PRStatus, { role: Role; title: string
   },
   [PRStatus.Awaiting_Check_Issuance]: {
     role: Role.Business_Office,
-    title: 'Purchase order awaiting check issuance',
+    title: 'Purchase order awaiting financial clearance',
     actionPath: '/dashboard/po/release-check',
   },
   [PRStatus.Ready_for_Purchase]: {
@@ -51,7 +52,7 @@ const REQUESTER_UPDATES: Partial<Record<PRStatus, { title: string; description: 
   },
   [PRStatus.Ready_for_Purchase]: {
     title: 'Your purchase is ready for receiving',
-    description: 'Payment processing is complete. The purchase is ready for the Receiving Custodian.',
+    description: 'Financial clearance was recorded. The Receiving Custodian can inspect the delivery when it arrives.',
   },
   [PRStatus.Received_and_Closed]: {
     title: 'Your request is complete',
@@ -135,8 +136,20 @@ export async function dispatchNotificationForAuditLog(auditLogId: string): Promi
     });
     if (!auditLog) return;
 
-    const target = NOTIFICATION_TARGETS[auditLog.newState];
-    const requesterUpdate = auditLog.actor.role === Role.Requesting_Office
+    const onlineNotice = onlinePurchaseNotice(auditLog.onlinePurchaseAction);
+    const onlineCheckoutPending = !onlineNotice && auditLog.actor.role === Role.Purchasing_Office &&
+      auditLog.previousState === PRStatus.Approved_Awaiting_PO && auditLog.newState === PRStatus.Awaiting_Check_Issuance &&
+      Boolean(await prisma.purchaseOrder.findFirst({
+        where: { purchaseRequestId: auditLog.prId, purchaseMethod: 'ONLINE_CASH' },
+        select: { id: true },
+      }));
+
+    const target = onlineCheckoutPending ? undefined : onlineNotice || NOTIFICATION_TARGETS[auditLog.newState];
+    const requesterUpdate = onlineNotice
+      ? { title: onlineNotice.title, description: onlineNotice.description }
+      : onlineCheckoutPending
+      ? { title: 'Purchase order prepared for your request', description: 'Purchasing prepared the online purchase order and is gathering checkout evidence for Business Office review.' }
+      : auditLog.actor.role === Role.Requesting_Office
       ? undefined
       : auditLog.actor.role === Role.Business_Office &&
           auditLog.previousState === PRStatus.Returned_for_Correction &&
@@ -177,6 +190,7 @@ export async function dispatchNotificationForAuditLog(auditLogId: string): Promi
         ? `${reference}: ${requesterUpdate.description}`
         : recipient.role === Role.Business_Office && businessUpdate
         ? `${reference}: The Admin Office ${auditLog.newState === PRStatus.Returned_for_Correction ? 'returned this request for fiscal revision. Open the Business Office queue to review the remarks and resubmit.' : 'declined this request. Open decision history to review the reason.'}`
+        : onlineNotice ? `${reference}: ${onlineNotice.description}`
         : `${reference} from ${auditLog.purchaseRequest.department.name} is now at ${auditLog.newState.replaceAll('_', ' ')}.`;
       const notification = await prisma.notification.upsert({
         where: { recipientId_sourceAuditLogId: { recipientId: recipient.id, sourceAuditLogId: auditLog.id } },

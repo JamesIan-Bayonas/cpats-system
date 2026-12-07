@@ -21,7 +21,7 @@ interface ReportRow {
   itemSummary: string;
   lineItemCount: number;
   totalQuantity: number;
-  totalAmount: number;
+  totalAmount: number | null;
   paymentType: string;
   financialStatus: string;
   workflowStatus: string;
@@ -192,7 +192,7 @@ export default function PurchasingMonthlyReportsPage() {
             {[
               { label: 'Purchase Orders', value: report.summary.transactionCount.toLocaleString(), detail: report.monthLabel, Icon: ClipboardList },
               { label: 'Total Units', value: report.summary.totalQuantity.toLocaleString(), detail: 'Across all item lines', Icon: Layers3 },
-              { label: 'Recorded Value', value: formatPeso(report.summary.totalAmount), detail: 'Based on stored unit prices', Icon: CircleDollarSign },
+    { label: 'Recorded Value', value: formatPeso(report.summary.totalAmount), detail: 'Includes orders with recorded amounts', Icon: CircleDollarSign },
               { label: 'Received', value: `${report.summary.receivedCount} / ${report.summary.transactionCount}`, detail: 'Transactions with intake record', Icon: PackageCheck },
             ].map((metric) => (
               <div key={metric.label} className="purchasing-stat">
@@ -250,7 +250,7 @@ export default function PurchasingMonthlyReportsPage() {
                         </div>
                         <div className="min-w-0 text-right">
                           <dt className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-600">Recorded amount</dt>
-                          <dd className="mt-1 break-words font-mono text-sm font-semibold tabular-nums text-slate-900">{formatPeso(row.totalAmount)}</dd>
+                      <dd className="mt-1 break-words font-mono text-sm font-semibold tabular-nums text-slate-900">{row.totalAmount === null ? 'Not recorded' : formatPeso(row.totalAmount)}</dd>
                         </div>
                         <div className="min-w-0">
                           <dt className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-600">Payment</dt>
@@ -299,7 +299,7 @@ export default function PurchasingMonthlyReportsPage() {
                           <span className="block break-words leading-6 text-slate-700 [overflow-wrap:anywhere]">{row.itemSummary || 'No structured item data'}</span>
                           <span className="mt-1 block text-xs text-slate-600">{row.lineItemCount} line item(s) · {row.totalQuantity} unit(s)</span>
                         </td>
-                        <td className="px-4 py-4 text-right font-mono font-semibold tabular-nums text-slate-900">{formatPeso(row.totalAmount)}</td>
+                      <td className="px-4 py-4 text-right font-mono font-semibold tabular-nums text-slate-900">{row.totalAmount === null ? 'Not recorded' : formatPeso(row.totalAmount)}</td>
                         <td className="px-4 py-4">
                           <span className="block font-semibold text-slate-800">{row.paymentType}</span>
                           <span className="mt-1 block text-xs text-slate-600">{row.financialStatus}</span>

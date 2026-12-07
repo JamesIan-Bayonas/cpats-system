@@ -19,3 +19,31 @@
   .business-clearance-page .clearance-form :where(input, button, select, [tabindex]),
   .business-clearance-page #clearance-controls { scroll-margin-top: calc(var(--business-header-height) + var(--cpats-space-16)); }
 }
+
+.business-clearance-page .business-review-detail,
+.business-clearance-page .business-review-list {
+  scroll-margin-top: var(--cpats-space-12);
+}
+
+.business-clearance-page .clearance-form :is(input, button, [tabindex]),
+.business-clearance-page .clearance-documents summary {
+  scroll-margin-block: var(--cpats-space-12);
+}
+
+.business-clearance-page :is(.business-copy-button, .review-record-header button) {
+  min-width: var(--cpats-control-touch);
+  min-height: var(--cpats-control-touch);
+}
+
+.business-clearance-page .review-record-header h2 {
+  display: block;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 63.999rem) {
+  .business-clearance-page .business-review-list-body,
+  .business-clearance-page .business-review-list-scroll {
+    overflow: visible;
+  }
+}

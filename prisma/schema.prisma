@@ -55,6 +55,12 @@ enum PaymentType {
   CREDIT_TERMS
 }
 
+enum PurchaseMethod {
+  LOCAL_CASH
+  ONLINE_CASH
+  SUPPLIER_CREDIT
+}
+
 enum EmailOutboxStatus {
   PENDING
   SENT
@@ -92,6 +98,9 @@ model User {
   requestDrafts RequestDraft[]
   requestTemplates RequestTemplate[]
   notifications Notification[]
+  purchaseOrderDocuments PurchaseOrderDocument[]
+  receivingFormRevisions ReceivingFormRevision[] @relation("FormRevisionAuthor")
+  receivingFormExports ReceivingFormRevision[] @relation("FormRevisionExporter")
   notificationPreference NotificationPreference?
   accountTokens AccountToken[]
   accountActions AccountManagementEvent[] @relation("AccountActionActor")
@@ -176,13 +185,90 @@ model PurchaseOrder {
   purchaseRequest   PurchaseRequest   @relation(fields: [purchaseRequestId], references: [id], onDelete: Restrict)
   qrCodeToken       String            @unique
   paymentType       PaymentType       @default(CASH_CHECK)
+  purchaseMethod    PurchaseMethod?
   isCheckIssued     Boolean           @default(false)
   receivingReports  ReceivingReport[]
   assetUnits        AssetUnit[]
+  documents         PurchaseOrderDocument[]
+  onlinePurchase    OnlinePurchasePlan?
+  receivingForms    ReceivingForm[]
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
 
   @@index([purchaseRequestId])
+}
+
+// Append-only supporting files. These do not record a procurement transition.
+model PurchaseOrderDocument {
+  id              String        @id @default(uuid())
+  purchaseOrderId String
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  kind            String        @db.VarChar(40)
+  filePath        String        @unique @db.VarChar(255)
+  fileName        String        @db.VarChar(180)
+  notes           String?       @db.Text
+  uploadedById    String
+  uploadedBy      User          @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
+  onlineQuotes    OnlinePurchasePlan[] @relation("OnlineQuote")
+  onlineOrders    OnlinePurchasePlan[] @relation("OnlineOrder")
+  onlineEvents    AuditLog[]
+  receivingFormRevisionId String?
+  receivingFormRevision ReceivingFormRevision? @relation(fields: [receivingFormRevisionId], references: [id], onDelete: Restrict)
+  createdAt       DateTime      @default(now())
+
+  @@index([purchaseOrderId, createdAt, id])
+}
+
+model ReceivingForm {
+  id String @id @default(uuid())
+  purchaseOrderId String
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  kind String @db.VarChar(2)
+  version Int @default(1)
+  revisions ReceivingFormRevision[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([purchaseOrderId, updatedAt, id])
+}
+
+model ReceivingFormRevision {
+  id String @id @default(uuid())
+  formId String
+  form ReceivingForm @relation(fields: [formId], references: [id], onDelete: Restrict)
+  version Int
+  payload Json
+  createdById String
+  createdBy User @relation("FormRevisionAuthor", fields: [createdById], references: [id], onDelete: Restrict)
+  exportedAt DateTime?
+  exportedById String?
+  exportedBy User? @relation("FormRevisionExporter", fields: [exportedById], references: [id], onDelete: Restrict)
+  signedCopies PurchaseOrderDocument[]
+  createdAt DateTime @default(now())
+
+  @@unique([formId, version])
+}
+
+model OnlinePurchasePlan {
+  id              String @id @default(uuid())
+  purchaseOrderId String @unique
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  policyVersion   Int @default(1)
+  version         Int @default(1)
+  revision        Int @default(1)
+  stage           String @db.VarChar(30)
+  initialAmount   Decimal @db.Decimal(14, 2)
+  amount          Decimal @db.Decimal(14, 2)
+  quoteDocumentId String
+  quoteDocument   PurchaseOrderDocument @relation("OnlineQuote", fields: [quoteDocumentId], references: [id], onDelete: Restrict)
+  orderDocumentId String?
+  orderDocument   PurchaseOrderDocument? @relation("OnlineOrder", fields: [orderDocumentId], references: [id], onDelete: Restrict)
+  checkNumber     String? @db.VarChar(100)
+  payee           String? @db.VarChar(180)
+  orderReference  String? @db.VarChar(180)
+  events          AuditLog[]
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 }
 
 model ReceivingReport {
@@ -229,6 +315,13 @@ model AuditLog {
   remarks             String?         @db.Text
   businessNecessityVerified Boolean?
   businessBudgetAvailable   Boolean?
+  onlinePurchasePlanId      String?
+  onlinePurchasePlan        OnlinePurchasePlan? @relation(fields: [onlinePurchasePlanId], references: [id], onDelete: Restrict)
+  onlinePurchaseAction      String? @db.VarChar(30)
+  onlinePurchaseAmount      Decimal? @db.Decimal(14, 2)
+  onlinePurchaseRevision    Int?
+  onlinePurchaseDocumentId  String?
+  onlinePurchaseDocument    PurchaseOrderDocument? @relation(fields: [onlinePurchaseDocumentId], references: [id], onDelete: Restrict)
   notifications       Notification[]
   createdAt           DateTime        @default(now())
 

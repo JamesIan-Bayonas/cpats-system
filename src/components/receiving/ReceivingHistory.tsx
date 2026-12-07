@@ -6,6 +6,8 @@ import { ChevronRight, History, LockKeyhole, Search } from 'lucide-react';
 import { Card, ErrorBanner, inputClass, PageShell, StageHeader } from './ReceivingUI';
 import { normalizeReportItems } from '@/shared/monthly-report';
 import { deriveItemSummaryTitle } from '@/components/ui/WorkflowUI';
+import { PurchaseOrderDocuments } from '@/components/purchasing/PurchaseOrderDocuments';
+import { useUnsavedNavigation } from '@/components/ui/UnsavedChanges';
 import './receiving-history-workspace.css';
 
 interface ReceivingHistoryRecord {
@@ -44,6 +46,7 @@ export default function ReceivingHistory() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const requestNumber = useRef(0);
+  const requestNavigation = useUnsavedNavigation();
   const detailsRef = useRef<HTMLDivElement>(null);
   const load = useCallback(async (next: SearchFilters) => {
     const current = ++requestNumber.current;
@@ -71,21 +74,26 @@ export default function ReceivingHistory() {
     });
     return () => { mounted = false; counter.current++; };
   }, [load]);
-  function apply(next: SearchFilters) { setFilters(next); setSelectedId(''); void load(next); }
+  function apply(next: SearchFilters) { requestNavigation(() => { setFilters(next); setSelectedId(''); void load(next); }); }
   function clear() {
-    setQuery('');
-    window.history.replaceState(null, '', window.location.pathname);
-    apply(initialFilters);
+    requestNavigation(() => {
+      setQuery('');
+      window.history.replaceState(null, '', window.location.pathname);
+      apply(initialFilters);
+    });
   }
   function select(id: string) {
-    setSelectedId(id);
-    window.requestAnimationFrame(() => { if (window.innerWidth < 1280) { detailsRef.current?.focus({ preventScroll: true }); detailsRef.current?.scrollIntoView({ block: 'start' }); } });
+    requestNavigation(() => {
+      setSelectedId(id);
+      window.requestAnimationFrame(() => { if (window.innerWidth < 1280) { detailsRef.current?.focus({ preventScroll: true }); detailsRef.current?.scrollIntoView({ block: 'start' }); } });
+    });
   }
   const selected = loading ? undefined : records.find((record) => record.id === selectedId);
   const request = selected?.purchaseOrder.purchaseRequest;
   const pages = Math.max(1, Math.ceil(total / pageSize));
   return <PageShell className="receiving-history-page">
     <StageHeader waveBackground title="Receiving history" description="Review completed delivery inspections, their saved evidence, and the receiving events recorded for each request." />
+    <p className="mb-4 text-sm"><Link href="/dashboard/receiving/forms" className="inline-flex min-h-11 items-center font-semibold text-emerald-800 underline">Prepare RR / MR documents</Link></p>
     <nav aria-label="Receiving records" className="receiving-history-nav flex flex-wrap gap-3">
       <Link href="/dashboard/receiving/new" className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700">Awaiting inspection</Link>
       <span aria-current="page" className="inline-flex min-h-11 items-center rounded-lg bg-emerald-800 px-4 py-3 text-sm font-semibold text-white">Receiving history</span>
@@ -139,6 +147,8 @@ export default function ReceivingHistory() {
             <h3 className="mt-5 text-sm font-semibold">Saved inspection remarks</h3><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700 [overflow-wrap:anywhere]">{selected.remarks || 'No inspection remarks recorded.'}</p>
             <div className="mt-5 flex flex-wrap gap-3"><EvidenceLink path={selected.invoiceFilePath}>Open supplier invoice</EvidenceLink><EvidenceLink path={selected.asssetImageFilePath}>Open delivery photo</EvidenceLink></div>
           </Card>
+          <Link href={`/dashboard/receiving/forms?poId=${selected.purchaseOrder.id}`} className="inline-flex min-h-11 items-center text-sm font-semibold text-emerald-800 underline">Prepare RR / MR for this PO</Link>
+          <PurchaseOrderDocuments key={selected.purchaseOrder.id} poId={selected.purchaseOrder.id} />
           <Card>
             <h3 className="text-base font-semibold">Request and equipment details</h3>
             <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700 [overflow-wrap:anywhere]">{request.justification}</p>

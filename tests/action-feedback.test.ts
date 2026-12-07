@@ -169,22 +169,22 @@ test('Requesting correction preserves same-record PATCH and reuse retains new-re
 
 test('Purchasing, clearance and receiving emit saved outcomes, not optimistic feedback', async () => {
   const cases = [
-    { file: 'po/new', handler: 'handlePurchaseOrderGeneration', role: 'Purchasing_Office', values: {
+    { file: 'po/new/page.tsx', handler: 'handlePurchaseOrderGeneration', role: 'Purchasing_Office', values: {
       custodyConfirmed: true, purchasingQueue: [{id: reference, department: {code: 'CCS'}}], purchaseRequestId: reference,
-      poNumber: 'PO-test', syncPurchasingQueue: async () => undefined,
+      poNumber: 'PO-test', purchaseMethod: 'LOCAL_CASH', syncPurchasingQueue: async () => undefined,
     } },
-    { file: 'po/release-check', handler: 'handleFinancialClearanceSubmit', role: 'Business_Office', values: {
-      poId: 'PO-test', paymentType: 'CREDIT_TERMS', billingItems: [], checkNumber: '', calculatedBilledTotal: 100,
+    { file: 'po/release-check/page.tsx', handler: 'handleFinancialClearanceSubmit', role: 'Business_Office', values: {
+      poId: 'PO-test', paymentType: 'CREDIT_TERMS', unpricedCredit: false, billingItems: [], checkNumber: '', calculatedBilledTotal: 100,
       syncCheckReleaseQueue: async () => undefined,
     } },
-    { file: 'receiving/new', handler: 'handleReceivingCommit', role: 'Receiving_Custodian', values: {
+    { file: 'receiving/new/ReceivingIntakeWorkspace.tsx', handler: 'handleReceivingCommit', role: 'Receiving_Custodian', values: {
       quantityVerified: true, cameraViewportMapped: true, condition: 'Damaged', invoiceFilePath: '/invoice.pdf',
       receivingQueue: [{ id: 'PO-test', purchaseRequestId: reference }], remarks: 'Inspection recorded damage', purchaseOrderId: 'PO-test', asssetImageFilePath: '/photo.jpg', syncReceivingQueue: async () => undefined,
     } },
   ];
   for (const scenario of cases) {
     for (const ok of [true, false]) {
-      const harness = actualHandler(`src/app/dashboard/${scenario.file}/page.tsx`, scenario.handler, {
+      const harness = actualHandler(`src/app/dashboard/${scenario.file}`, scenario.handler, {
         activeUser: { role: scenario.role }, Role: { [scenario.role]: scenario.role }, ...scenario.values,
         fetch: async () => ({ ok, status: ok ? 200 : 409, json: async () => ({ error: 'Server rejected this action', data: {poNumber: 'PO-test', qrCodeToken: 'fixture'} }) }),
       });
@@ -201,7 +201,7 @@ test('actual PO submission preserves edits on failure and separates uncertainty 
     const harness = actualHandler('src/app/dashboard/po/new/page.tsx', 'handlePurchaseOrderGeneration', {
       activeUser: { role: 'Purchasing_Office' }, Role: { Purchasing_Office: 'Purchasing_Office' },
       custodyConfirmed: true, purchasingQueue: [{ id: reference, department: { code: 'CCS' } }],
-      purchaseRequestId: reference, poNumber: 'PO-kept', syncPurchasingQueue: async () => undefined,
+      purchaseRequestId: reference, poNumber: 'PO-kept', purchaseMethod: 'ONLINE_CASH', syncPurchasingQueue: async () => undefined,
       router: { refresh() { if (outcome === 'display') throw new Error('Display interrupted'); } },
       fetch: async () => {
         if (outcome === 'network') throw new TypeError('Failed to fetch');
@@ -214,7 +214,7 @@ test('actual PO submission preserves edits on failure and separates uncertainty 
     assert.equal(notice.kind, outcome === 'server' || outcome === 'network' ? 'uncertain' : outcome === 'display' ? 'saved' : outcome);
     assert.equal(notice.reference, reference);
     if (outcome !== 'display') {
-      assert.ok(!harness.calls.some(([kind]) => kind === 'setPoNumber' || kind === 'setPurchaseRequestId' || kind === 'setCustodyConfirmed'));
+      assert.ok(!harness.calls.some(([kind]) => kind === 'setPoNumber' || kind === 'setPurchaseRequestId' || kind === 'setCustodyConfirmed' || kind === 'setPurchaseMethod'));
       assert.ok(!harness.calls.some(([kind]) => kind === 'feedback'));
     }
   }

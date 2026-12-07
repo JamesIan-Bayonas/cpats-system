@@ -27,11 +27,32 @@ test('filters cannot broaden requester department scope or switch to another off
   assert.equal((await route.call({ role: Role.Requesting_Office })).status, 200);
   assert.equal(JSON.stringify(route.reads[0].query.where), JSON.stringify({ departmentId: '11111111-1111-4111-8111-111111111111' }));
 });
-test('Purchasing timestamps are additive reads on the existing approved-only queue', async () => {
+test('Purchasing can reload saved online POs separately from the approved-only queue', async () => {
   const route = handler({ role: Role.Purchasing_Office, departmentId: 'fixture' });
-  assert.equal((await route.call({ role: Role.Purchasing_Office })).status, 200);
+  const result = await route.call({ role: Role.Purchasing_Office });
+  assert.equal(result.status, 200);
+  assert.match(JSON.stringify(result), /"pendingOnlineCheckouts":\[\]/);
   assert.equal(JSON.stringify(route.reads[0].query.where), JSON.stringify({ status: PRStatus.Approved_Awaiting_PO }));
   assert.match(JSON.stringify(route.reads[0].query.include), /auditLogs.*createdAt.*previousState.*newState/);
+  assert.equal(route.reads[1].model, 'purchaseOrder');
+  assert.equal(JSON.stringify(route.reads[1].query.where), JSON.stringify({
+    purchaseMethod: 'ONLINE_CASH', isCheckIssued: false, onlinePurchase: { is: null },
+    purchaseRequest: { status: PRStatus.Awaiting_Check_Issuance },
+  }));
+});
+
+test('Financial Clearance gates both the request list and its POs on checkout submission', async () => {
+  const route = handler({ role: Role.Business_Office, departmentId: 'fixture' });
+  assert.equal((await route.call({ role: Role.Business_Office })).status, 200);
+  const query = route.reads[0].query;
+  const eligibleOrders = { OR: [
+    { purchaseMethod: null }, { purchaseMethod: { not: 'ONLINE_CASH' } }, { onlinePurchase: { isNot: null } },
+  ] };
+  assert.equal(JSON.stringify(query.where), JSON.stringify({ OR: [
+    { status: { in: [PRStatus.Pending_Business_Approval, PRStatus.Returned_for_Correction] } },
+    { status: PRStatus.Awaiting_Check_Issuance, purchaseOrders: { some: eligibleOrders } },
+  ] }));
+  assert.equal(JSON.stringify((query.include as { purchaseOrders: { where: unknown } }).purchaseOrders.where), JSON.stringify(eligibleOrders));
 });
 test('Receiving timestamps retain readiness and no-prior-inspection eligibility', async () => {
   const route = handler({ role: Role.Receiving_Custodian, departmentId: 'fixture' });

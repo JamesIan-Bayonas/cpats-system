@@ -7,6 +7,8 @@
 .card:hover { background: var(--portal-mint, #f1f7f3); border-color: var(--portal-emerald, #1f7a4d); }
 .card[aria-pressed="true"] { background: var(--portal-mint, #f1f7f3); border-left-color: var(--portal-emerald, #1f7a4d); }
 .card:focus-visible { outline: 2px solid var(--cpats-focus, #1f7a4d); outline-offset: 2px; }
+.card[data-wrap-title] { height: auto; }
+.card[data-wrap-title] .title { display: block; min-height: 0; }
 .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-height: 32px; font-size: 13px; font-weight: 600; line-height: 16px; overflow-wrap: anywhere; }
 .meta { display: flex; min-width: 0; align-items: center; gap: 6px; font-size: 11px; line-height: 18px; }
 .office { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border-radius: 4px; background: var(--portal-mint, #f1f7f3); color: var(--portal-muted, #52665e); }

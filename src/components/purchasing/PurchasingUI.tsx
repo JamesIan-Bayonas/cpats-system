@@ -5,7 +5,7 @@ import { Building2, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, Clipbo
 import { QueueFilters, useQueueFilters } from '@/components/ui/QueueFilters';
 import { matchesQueueFilters } from '@/shared/queue-insights';
 import type { QueueTask } from '@/components/ui/WorkflowUI';
-import { ReviewPreviewCard, ReviewRecordHeader, useReviewViewport } from '@/components/ui/ReviewPresentation';
+import { ReviewPreviewCard, ReviewRecordHeader } from '@/components/ui/ReviewPresentation';
 import '@/components/ui/review-workspace.css';
 import waves from '@/components/requesting/requester-waves.module.css';
 
@@ -102,8 +102,7 @@ export function ReviewWorkspace({ queueTitle, tasks, loading, emptyMessage, sele
   const [queueExpanded, setQueueExpanded] = useState(false);
   const detailsRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLElement>(null);
-  const workspaceRef = useRef<HTMLElement>(null);
-  useReviewViewport(workspaceRef, detailsRef, selectedId, compact);
+  const searchRef = useRef<HTMLInputElement>(null);
   const listScrollRef = useRef<HTMLDivElement>(null);
   const positionRef = useRef<{ page: number; scroll: number; trigger: HTMLElement | null } | null>(null);
   const queueId = useId();
@@ -115,10 +114,8 @@ export function ReviewWorkspace({ queueTitle, tasks, loading, emptyMessage, sele
     const frame = requestAnimationFrame(() => {
       setQueueExpanded(false);
       focusFrame = requestAnimationFrame(() => {
-        if (window.innerWidth < 1024) {
-          detailsRef.current?.focus({ preventScroll: true });
-          detailsRef.current?.scrollIntoView({ block: 'start', behavior: 'auto' });
-        }
+        detailsRef.current?.focus({ preventScroll: true });
+        detailsRef.current?.scrollIntoView({ block: 'start' });
       });
     });
     return () => { cancelAnimationFrame(frame); cancelAnimationFrame(focusFrame); };
@@ -134,7 +131,8 @@ export function ReviewWorkspace({ queueTitle, tasks, loading, emptyMessage, sele
 
   const chooseTask = (id: string) => {
     if (compact) {
-      positionRef.current = { page: window.scrollY, scroll: listScrollRef.current?.scrollTop || 0, trigger: document.activeElement instanceof HTMLElement ? document.activeElement : null };
+      const page = listRef.current?.closest('.cpats-dashboard-content');
+      positionRef.current = { page: page?.scrollTop ?? window.scrollY, scroll: listScrollRef.current?.scrollTop || 0, trigger: document.activeElement instanceof HTMLElement ? document.activeElement : null };
       if (id === selectedId) {
         setQueueExpanded(false);
         requestAnimationFrame(() => { detailsRef.current?.focus({ preventScroll: true }); detailsRef.current?.scrollIntoView({ block: 'start' }); });
@@ -156,7 +154,9 @@ export function ReviewWorkspace({ queueTitle, tasks, loading, emptyMessage, sele
     requestAnimationFrame(() => {
       if (positionRef.current) {
         if (listScrollRef.current) listScrollRef.current.scrollTop = positionRef.current.scroll;
-        window.scrollTo({ top: positionRef.current.page, behavior: 'instant' });
+        const page = listRef.current?.closest('.cpats-dashboard-content');
+        if (page) page.scrollTop = positionRef.current.page;
+        else window.scrollTo({ top: positionRef.current.page, behavior: 'instant' });
       }
       const trigger = positionRef.current?.trigger?.isConnected ? positionRef.current.trigger : listRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
       (trigger || listRef.current)?.focus({ preventScroll: true });
@@ -164,13 +164,13 @@ export function ReviewWorkspace({ queueTitle, tasks, loading, emptyMessage, sele
   };
 
   return (
-    <section ref={workspaceRef} aria-label="Purchasing Office review workspace" data-mobile-view={compact ? currentTask && !queueExpanded ? 'detail' : 'queue' : undefined} className={`grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(280px,26%)_minmax(0,1fr)]${compact ? ' po-preparation-workspace' : ''}`}>
+    <section aria-label="Purchasing Office review workspace" data-mobile-view={compact ? currentTask && !queueExpanded ? 'detail' : 'queue' : undefined} className={`grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(280px,26%)_minmax(0,1fr)]${compact ? ' po-preparation-workspace' : ''}`}>
       <aside ref={listRef} tabIndex={compact ? -1 : undefined} aria-label={queueTitle} className={`min-w-0 xl:sticky xl:top-36${compact ? ' po-preparation-list' : ''}`}>
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
           <div className="space-y-3 border-b border-slate-200 p-4">
             <div className="flex items-start justify-between gap-3">
               <h2 className="min-w-0 text-base font-semibold leading-6 text-slate-950">{queueTitle}</h2>
-              <span className="shrink-0 rounded-md bg-slate-100 px-2 py-1 text-xs font-medium tabular-nums text-slate-700">{loading ? 'Loading…' : `${filteredTasks.length} of ${tasks.length}`}</span>
+              <span aria-live={compact ? 'polite' : undefined} className="shrink-0 rounded-md bg-slate-100 px-2 py-1 text-xs font-medium tabular-nums text-slate-700">{loading ? 'Loading…' : `${filteredTasks.length} of ${tasks.length}`}</span>
             </div>
             {currentTask && <div className={compact ? 'po-preparation-selection' : 'xl:hidden'}>
               <p className="text-xs font-medium text-emerald-800">{selectionLabel}</p>
@@ -183,8 +183,8 @@ export function ReviewWorkspace({ queueTitle, tasks, loading, emptyMessage, sele
           <div ref={listScrollRef} id={queueId} className={`${currentTask && !queueExpanded ? 'hidden xl:block' : ''}${compact ? ' po-preparation-list-content' : ''}`}>
             <div className="relative m-3">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-600" aria-hidden="true" />
-              <input type="search" aria-label={`Search ${queueTitle}`} placeholder="Search items, office, or reference" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className={`${inputClass()} pl-9 pr-12`} />
-              {searchQuery && <button type="button" aria-label="Clear queue search" onClick={() => setSearchQuery('')} className="absolute right-1 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-lg text-slate-600 hover:bg-slate-100"><X className="size-4" aria-hidden="true" /></button>}
+              <input ref={searchRef} type="search" aria-label={`Search ${queueTitle}`} placeholder={compact ? 'Search item, office, or ID' : 'Search items, office, or reference'} value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className={`${inputClass()} pl-9 ${searchQuery || !compact ? 'pr-12' : 'pr-3'}`} />
+              {searchQuery && <button type="button" aria-label="Clear queue search" onClick={() => { setSearchQuery(''); if (compact) searchRef.current?.focus(); }} className="absolute right-1 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-lg text-slate-600 hover:bg-slate-100"><X className="size-4" aria-hidden="true" /></button>}
             </div>
             <div className="m-3"><details><summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-slate-700 focus-visible:outline-2 focus-visible:outline-emerald-700">Additional filters{Object.values(filters).some(Boolean) ? ' · applied' : ''}</summary><QueueFilters compact records={tasks} value={filters} onChange={setFilters} onClear={() => setSearchQuery('')} /></details>{currentTask && !filteredTasks.some(task => task.id === selectedId) && <p role="status" className="mt-3 text-xs leading-5 text-slate-600">The open record is outside these filters. Its form remains open.</p>}</div>
             <div className={`max-h-96 overflow-y-auto overscroll-contain p-2 xl:max-h-[calc(100dvh-20rem)]${compact ? ' po-preparation-list-scroll' : ''}`}>

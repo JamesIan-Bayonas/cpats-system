@@ -83,7 +83,10 @@ function PurchaseOrderForms({ poId }: { poId: string }) {
       <section className={card}>
         <h2 className="font-semibold">{po.poNumber} · {po.purchaseRequest.department.name}</h2>
         <p className="mt-2 text-sm text-slate-600">Saved documents remain separate from the current request status: {po.purchaseRequest.status.replaceAll('_', ' ')}.</p>
-        {canEdit && <div className="mt-4 flex flex-wrap gap-3">{(['RR','MR'] as const).map(value => <button key={value} type="button" className={button} onClick={() => navigate(() => { setSelectedId(''); setKind(value); setEpoch(epoch+1); })}>New {value} draft</button>)}</div>}
+        {canEdit && <div className="mt-4 space-y-3">
+          <p className="text-sm leading-6 text-slate-600">Prepare a Receiving Report (RR) for consumables. For applicable equipment, other non-consumables, or high-value purchases, prepare a separate Memorandum Receipt (MR) as well. Confirm the classification and required signatures with your office.</p>
+          <div className="flex flex-wrap gap-3">{(['RR','MR'] as const).map(value => <button key={value} type="button" className={button} onClick={() => navigate(() => { setSelectedId(''); setKind(value); setEpoch(epoch+1); })}>New {value} draft</button>)}</div>
+        </div>}
         <h3 className="mt-5 text-sm font-semibold">Saved document series</h3>
         <button type="button" className={`${button} mt-3`} disabled={loading} onClick={() => setRetry(retry+1)}>Reload document list</button>
         <ul className="mt-3 space-y-2">{documents.map(document => <li key={document.id}><button type="button" aria-pressed={selectedId === document.id} className={`${button} w-full justify-start text-left`} onClick={() => navigate(() => { setSelectedId(document.id); setEpoch(epoch+1); })}>{document.kind} · {document.revisions[0]?.payload.number || document.id} · latest revision {document.version}</button></li>)}</ul>
@@ -144,14 +147,14 @@ function FormEditor({ po, kind, document, revision, canEdit, onSaved }: { po: PO
     } catch (cause) { setError(errorMessage(cause)); }
     finally { pending.current = false; setSaving(false); }
   }
-  async function download() {
+  async function download(copies: 2 | 3) {
     if (!revision || pending.current) return;
     pending.current = true; setSaving(true); setError('');
     try {
-      const response = await fetch(`/api/receiving/forms/export?revisionId=${revision.id}`);
+      const response = await fetch(`/api/receiving/forms/export?revisionId=${revision.id}&copies=${copies}`);
       if (!response.ok) { await readResult(response); return; }
       const url = URL.createObjectURL(await response.blob()), anchor = window.document.createElement('a');
-      anchor.href = url; anchor.download = `${kind}-${document!.id}-v${revision.version}.xlsx`; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+      anchor.href = url; anchor.download = `${kind}-${document!.id}-v${revision.version}${copies === 3 ? '-3-copies' : ''}.xlsx`; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 30000);
       setExported(true);
     } catch (cause) { setError(errorMessage(cause)); }
     finally { pending.current = false; setSaving(false); }
@@ -161,7 +164,7 @@ function FormEditor({ po, kind, document, revision, canEdit, onSaved }: { po: PO
       <p className="mt-2 text-sm leading-6 text-slate-600">{revision ? `Saved by ${revision.createdBy.email} on ${new Date(revision.createdAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })}. Edits create a new revision.` : 'Start manually or prefill the available PO details. Actual receiving/assignment and signature names need confirmation.'}</p>
       {revision && document && revision.version < document.version && <p className="mt-2 text-sm font-medium text-amber-900">You are viewing an older revision. Saving creates a new latest revision from these displayed details.</p>}
     </header>
-    <p className="text-sm leading-6 text-slate-600">Blank costs mean unresolved values, including credit purchases awaiting a confirmed source. Printed names are not signatures. The Excel workbook retains two copies per sheet; continuation sheets retain all item descriptions. Choose physical print quantities according to office rules.</p>
+    <p className="text-sm leading-6 text-slate-600">Leave unresolved costs blank.</p>
     <form ref={form} onSubmit={event => { event.preventDefault(); void save(); }}>
       <fieldset disabled={!canEdit || saving || attachmentPending} className="min-w-0 space-y-5">
         <legend className="sr-only">{kind} document fields</legend>
@@ -178,7 +181,11 @@ function FormEditor({ po, kind, document, revision, canEdit, onSaved }: { po: PO
         {canEdit && <div className="flex flex-wrap gap-3"><button type="button" className={button} disabled={payload.items.length >= 100} onClick={() => setPayload(current => ({ ...current, items: [...current.items, blankFormItem()] }))}>Add item</button><button type="submit" className={`${button} bg-emerald-800 text-white`}>{document ? 'Save as new revision' : 'Save draft'}</button></div>}
       </fieldset>
     </form>
-    <div className="flex flex-wrap gap-3"><button type="button" className={button} onClick={() => setPreview(!preview)}>{preview ? 'Hide preview' : 'Preview document'}</button>{revision && <button type="button" disabled={saving || guard.dirty} className={button} onClick={() => void download()}>Export saved revision to Excel</button>}</div>
+    <div className="flex flex-wrap gap-3"><button type="button" className={button} onClick={() => setPreview(!preview)}>{preview ? 'Hide preview' : 'Preview document'}</button>{revision && <>
+      <button type="button" disabled={saving || guard.dirty} className={button} onClick={() => void download(2)}>Export to Excel</button>
+      <button type="button" disabled={saving || guard.dirty} className={button} onClick={() => void download(3)}>Export three-copy print set</button>
+    </>}</div>
+    {revision && <p className="text-sm leading-6 text-slate-600">To print three copies of this form, open the three-copy export in Excel, select <strong>Print Entire Workbook</strong>, and set <strong>Copies</strong> to 1.</p>}
     {guard.dirty && <p className="text-sm text-amber-900">Save your changes before exporting or attaching a signed copy. Switching documents will ask before discarding edits.</p>}
     {saving && <p role="status" className="text-sm">Processing document…</p>}
     {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-900">{error}</p>}

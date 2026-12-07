@@ -17,7 +17,7 @@ export interface MonthlyReportRow {
   itemSummary: string;
   lineItemCount: number;
   totalQuantity: number;
-  totalAmount: number;
+  totalAmount: number | null;
   paymentType: string;
   financialStatus: string;
   workflowStatus: string;
@@ -81,7 +81,7 @@ export function describePaymentType(paymentType: PaymentType) {
 }
 
 export function describeFinancialStatus(paymentType: PaymentType, isCheckIssued: boolean) {
-  if (paymentType === PaymentType.CREDIT_TERMS) return 'Credit Terms Cleared';
+  if (paymentType === PaymentType.CREDIT_TERMS) return isCheckIssued ? 'Credit Terms Cleared' : 'Awaiting Credit Clearance';
   return isCheckIssued ? 'Check Issued' : 'Awaiting Check Issuance';
 }
 
@@ -136,7 +136,7 @@ export function buildMonthlyReportCsv(
     row.itemSummary,
     row.lineItemCount,
     row.totalQuantity,
-    row.totalAmount.toFixed(2),
+    row.totalAmount?.toFixed(2) ?? '',
     row.paymentType,
     row.financialStatus,
     row.workflowStatus,

@@ -473,6 +473,7 @@ export default function ReceivingIntakeWorkspace({ initialRole }: { initialRole:
       <nav aria-label="Receiving records" className="receiving-intake-records flex flex-wrap gap-3">
         <span aria-current="page" className="inline-flex min-h-11 items-center rounded-lg bg-emerald-800 px-4 py-3 text-sm font-semibold text-white">Awaiting inspection ({receivingQueue.length})</span>
         <Link href="/dashboard/receiving/history" className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700">Receiving history</Link>
+        <Link href={purchaseOrderId ? `/dashboard/receiving/forms?poId=${purchaseOrderId}` : '/dashboard/receiving/forms'} className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-emerald-800">Prepare RR / MR</Link>
       </nav>
 
 

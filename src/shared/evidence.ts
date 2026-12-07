@@ -111,6 +111,7 @@ export async function canAccessEvidence(name: string, user: AuthUser): Promise<b
   const scope = evidenceRecordScope(user);
   if (scope && await prisma.purchaseRequest.findFirst({ where: { AND: [scope, { OR: [
     { adminProofFilePath: reference },
+    { purchaseOrders: { some: { documents: { some: { filePath: reference } } } } },
     { purchaseOrders: { some: { receivingReports: { some: { OR: [{ invoiceFilePath: reference }, { asssetImageFilePath: reference }] } } } } },
   ] }] }, select: { id: true } })) return true;
   if (user.role === Role.Requesting_Office && await prisma.requestDraft.findFirst({ where: { ownerId: user.id, departmentId: user.departmentId, payload: { path: '$.adminProofFilePath', equals: reference } }, select: { id: true } })) return true;

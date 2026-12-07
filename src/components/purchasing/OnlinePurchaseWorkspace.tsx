@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Role } from '@prisma/client';
 import { PageShell } from './PurchasingUI';
 import { PurchaseOrderDocuments } from './PurchaseOrderDocuments';
+import PrintOnlinePurchase from './PrintOnlinePurchase';
 import { useUnsavedForm, useUnsavedNavigation } from '@/components/ui/UnsavedChanges';
 import { ONLINE_PURCHASE_POLICY, ONLINE_PURCHASE_STAGE_LABELS, type OnlinePurchaseAction, type OnlinePurchaseRecord } from '@/shared/online-purchase';
 
@@ -63,8 +64,8 @@ export default function OnlinePurchaseWorkspace() {
     {loading && <p role="status" className="my-3 text-sm text-slate-600">Loading online purchases…</p>}
     {error && <p role="alert" className="my-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-900">{error}</p>}
     {success && <p role="status" className="my-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{success}</p>}
-    {!loading && !error && !records.length && <p className="my-5 text-sm text-slate-600">No pending POs or enrolled online purchases match this view. Purchasing can enroll a cash/check PO before financial clearance.</p>}
-    {selected && role && <OnlinePurchaseForm key={`${selected.id}-${selected.onlinePurchase?.version ?? 0}`} record={selected} role={role} refresh={() => void load()} onSaved={() => setSuccess('Action recorded. The latest stage and revision appear below after refresh.')} />}
+    {!loading && !error && !records.length && <p className="my-5 text-sm text-slate-600">{role === Role.Purchasing_Office ? 'No pending or submitted online POs match this view.' : 'No submitted online POs match this view. Orders appear after Purchasing submits the amount and checkout evidence.'}</p>}
+    {selected && role && <OnlinePurchaseForm key={`${selected.id}-${selected.onlinePurchase?.version ?? 0}`} record={selected} role={role} refreshing={loading || Boolean(error)} refresh={() => void load()} onSaved={() => setSuccess('Action recorded. The latest stage and revision appear below after refresh.')} />}
     {total > 20 && <nav aria-label="Online purchase pages" className="mt-5 flex flex-wrap items-center gap-3">
       <button type="button" disabled={page === 1 || loading} onClick={() => navigate(() => setPage(page - 1))} className={button}>Previous</button>
       <span className="text-sm text-slate-600">Page {page} of {Math.ceil(total / 20)}</span>
@@ -73,8 +74,9 @@ export default function OnlinePurchaseWorkspace() {
   </PageShell>;
 }
 
-function OnlinePurchaseForm({ record, role, refresh, onSaved }: { record: OnlinePurchaseRecord; role: Role; refresh: () => void; onSaved: () => void }) {
+function OnlinePurchaseForm({ record, role, refreshing, refresh, onSaved }: { record: OnlinePurchaseRecord; role: Role; refreshing: boolean; refresh: () => void; onSaved: () => void }) {
   const plan = record.onlinePurchase;
+  const selectedOnlineCash = record.purchaseMethod === 'ONLINE_CASH';
   const [amount, setAmount] = useState(plan?.amount || '');
   const [documentId, setDocumentId] = useState(plan?.quoteDocumentId || '');
   const [notes, setNotes] = useState('');
@@ -116,7 +118,7 @@ function OnlinePurchaseForm({ record, role, refresh, onSaved }: { record: Online
     <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
       <h2 className="text-lg font-semibold text-slate-950">{record.poNumber}</h2>
       <p className="mt-2 text-sm text-slate-600">{record.purchaseRequest.department.name}</p>
-      <p className="mt-3 font-semibold text-emerald-900">{plan ? ONLINE_PURCHASE_STAGE_LABELS[plan.stage] : 'Purchasing can start the provisional online workflow'}</p>
+      <p className="mt-3 font-semibold text-emerald-900">{plan ? ONLINE_PURCHASE_STAGE_LABELS[plan.stage] : selectedOnlineCash ? 'Awaiting the checkout amount and screenshot from Purchasing' : 'Purchasing can start the provisional online workflow'}</p>
       {plan && <>
         <dl className="mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
           <div><dt className="text-slate-600">Current submitted amount</dt><dd className="font-semibold">{money(plan.amount)}</dd></div>
@@ -125,21 +127,23 @@ function OnlinePurchaseForm({ record, role, refresh, onSaved }: { record: Online
           <div><dt className="text-slate-600">Check</dt><dd>{plan.checkNumber ? `${plan.checkNumber} · ${plan.payee}` : 'Awaiting release'}</dd></div>
         </dl>
         <a href={plan.quoteDocument.filePath} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex min-h-11 items-center break-all text-sm font-medium text-emerald-800 underline">{plan.quoteDocument.fileName}<span className="sr-only"> (opens in a new tab)</span></a>
+        <div className="mt-2"><PrintOnlinePurchase record={record} disabled={refreshing || saving} /></div>
         {plan.orderReference && <p className="mt-2 text-sm">Recorded order reference: {plan.orderReference}</p>}
       </>}
       {canAct && <form ref={formRef} onSubmit={event => event.preventDefault()} className="mt-5 space-y-4 border-t border-slate-200 pt-4">
         <fieldset disabled={saving} className="min-w-0 space-y-4">
           <legend className="sr-only">Provisional online purchase action</legend>
-          {canSubmit && <label className="block text-sm font-medium">Final checkout quotation total (PHP)
+          {canSubmit && <label className="block text-sm font-medium">{selectedOnlineCash ? 'Final checkout total (PHP)' : 'Final checkout quotation total (PHP)'}
             <input value={amount} onChange={event => setAmount(event.target.value)} required inputMode="decimal" maxLength={15} placeholder="1000.00" className={`${field} mt-2`} />
           </label>}
-          {(canSubmit || canOrder) && <label className="block text-sm font-medium">{canOrder ? 'Actual order confirmation' : 'Saved checkout quotation or screenshot'}
+          {(canSubmit || canOrder) && <label className="block text-sm font-medium">{canOrder ? 'Actual order confirmation' : selectedOnlineCash ? 'Saved screenshot showing the final total' : 'Saved checkout quotation or screenshot'}
             <select value={documentId} required onChange={event => setDocumentId(event.target.value)} className={`${field} mt-2`}>
               <option value="">Choose evidence saved below</option>
               {plan && !record.documents.some(document => document.id === plan.quoteDocumentId) && <option value={plan.quoteDocumentId}>{plan.quoteDocument.fileName}</option>}
               {record.documents.map(document => <option key={document.id} value={document.id}>{document.fileName}</option>)}
             </select>
           </label>}
+          {canSubmit && !plan && <p className="text-sm leading-6 text-slate-600">Save your screenshot under PO supporting documents below, then select it here and submit it with the amount for Business Office review.</p>}
           {canRelease && <div className="grid min-w-0 gap-4 sm:grid-cols-2">
             <label className="block text-sm font-medium">Issued check number<input required minLength={4} maxLength={100} value={checkNumber} onChange={event => setCheckNumber(event.target.value)} className={`${field} mt-2`} /></label>
             <label className="block text-sm font-medium">Check payee<input required minLength={2} maxLength={180} value={payee} onChange={event => setPayee(event.target.value)} className={`${field} mt-2`} /></label>

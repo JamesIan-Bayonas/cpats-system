@@ -11,6 +11,7 @@ import { actionFeedback, decisionFeedback, submissionFeedbackError } from '@/com
 
 import React, { useState, useEffect, useRef, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { CheckCircle2, ExternalLink, FileText } from 'lucide-react';
 import { AdminRecordedDecision, AdminStatusBadge } from '@/components/admin/AdminPortalPresentation';
 import { Role, PRStatus } from '@prisma/client';
@@ -515,6 +516,7 @@ export default function AdminOfficeApprovalPage() {
   return (
     <PageShell>
       <StageHeader title="Executive requisition review" />
+      <p className="mb-5 text-sm"><Link href="/dashboard/po/online" className="inline-flex min-h-11 items-center font-semibold text-emerald-800 underline">Review provisional online purchase amounts</Link></p>
       <SubmissionFeedback issue={submissionIssue} />
       {systemError && (!submissionIssue || systemError !== submissionIssue.message) && <ErrorBanner>{systemError}</ErrorBanner>}
       {primarySegment === 'DECISION_HISTORY' && historyError && <ErrorBanner>{historyError}</ErrorBanner>}

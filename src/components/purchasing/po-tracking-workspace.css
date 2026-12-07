@@ -47,19 +47,50 @@
 .po-tracking-cards article { padding: var(--cpats-space-12); }
 .po-tracking-cards h2 { font-size: var(--cpats-type-14); line-height: 1.5; }
 .po-tracking-reference > p:first-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.po-tracking-page .po-tracking-dialog { width: 100%; height: 100dvh; max-height: 100dvh; padding-bottom: env(safe-area-inset-bottom); }
-.po-tracking-dialog > div { padding: var(--cpats-space-16) max(var(--cpats-space-16), env(safe-area-inset-right)) var(--cpats-space-16) max(var(--cpats-space-16), env(safe-area-inset-left)); }
-.po-tracking-dialog > div:first-child { padding-block: max(var(--cpats-space-12), env(safe-area-inset-top)) var(--cpats-space-12); }
+.po-tracking-page .po-tracking-dialog { width: 100%; height: 100dvh; max-height: 100dvh; }
+.po-tracking-panel { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; min-width: 0; }
+.po-tracking-panel-header,
+.po-tracking-panel-scroll {
+  padding-inline: max(var(--cpats-space-16), env(safe-area-inset-left)) max(var(--cpats-space-16), env(safe-area-inset-right));
+}
+.po-tracking-panel-header { padding-block: max(var(--cpats-space-12), env(safe-area-inset-top)) var(--cpats-space-12); }
+.po-tracking-panel-scroll {
+  display: grid;
+  align-content: start;
+  gap: var(--cpats-space-12);
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding-block: var(--cpats-space-12) max(var(--cpats-space-16), env(safe-area-inset-bottom));
+  scroll-padding-block: var(--cpats-space-12);
+  background: var(--portal-mint);
+}
+.po-tracking-panel-section {
+  min-width: 0;
+  padding: var(--cpats-space-12);
+  border: 1px solid var(--portal-line);
+  border-radius: var(--cpats-radius);
+  background: white;
+}
 .po-tracking-dialog #tracking-detail-title { font-size: var(--cpats-type-20); }
 .po-tracking-dialog :where(div, dl, dd, li, article) { min-width: 0; }
-.po-tracking-dialog :where(p, dd, h3, h4) { overflow-wrap: anywhere; }
-.po-tracking-dialog .po-tracking-reference > p:first-child { white-space: normal; overflow-wrap: anywhere; }
-.po-tracking-dialog > div:nth-child(2) > h3 { max-width: 100%; font-size: var(--cpats-type-16); }
-.po-tracking-dialog :where(input, select, button, summary, [tabindex]) { scroll-margin-top: calc(var(--po-track-control) + var(--cpats-space-32)); }
-.po-tracking-dialog table { min-width: 32rem; }
-.po-tracking-dialog th { padding: var(--cpats-space-8) var(--cpats-space-12); }
-.po-tracking-dialog td { padding: var(--cpats-space-12); }
-.po-tracking-dialog li > p { line-height: 1.5; }
+.po-tracking-dialog :where(p, dd, h2, h3, h4, a, button) { overflow-wrap: anywhere; }
+.po-tracking-status-summary > div > span + span { margin-top: 0; }
+.po-tracking-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.po-tracking-wide-fact { grid-column: 1 / -1; }
+.po-tracking-panel-links button {
+  min-height: var(--cpats-control-touch);
+  padding-inline: var(--cpats-space-12);
+  border: 1px solid var(--portal-line);
+  border-radius: .5rem;
+  color: var(--portal-forest);
+  font-weight: 600;
+}
+.po-tracking-panel-links button:hover { background: var(--portal-mint); }
+body:has(.purchasing-portal-header) main.po-tracking-page .po-tracking-panel-scroll :is(button, input, select, textarea, summary, a, [tabindex]) {
+  scroll-margin-block: var(--cpats-space-4);
+}
 .po-tracking-progress > div { top: calc(var(--cpats-space-4) + var(--cpats-space-16)); }
 .po-tracking-progress li > span:first-child { width: var(--cpats-space-32); height: var(--cpats-space-32); }
 body:has(.po-tracking-page) { min-height: 100dvh; }
@@ -92,6 +123,8 @@ body:has(.purchasing-portal-header) main.purchasing-workspace.po-tracking-page {
 }
 @media (min-width: 40rem) {
   .po-tracking-page .po-tracking-dialog { width: min(45rem, 90vw); }
+  .po-tracking-panel-section { padding: var(--cpats-space-16); }
+  .po-tracking-item { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
 @media (min-width: 48rem) {
   .po-tracking-page { padding: var(--cpats-space-24) max(var(--cpats-space-24), env(safe-area-inset-right)) max(var(--cpats-space-24), env(safe-area-inset-bottom)) max(var(--cpats-space-24), env(safe-area-inset-left)); }
@@ -107,4 +140,36 @@ body:has(.purchasing-portal-header) main.purchasing-workspace.po-tracking-page {
 @media (pointer: coarse) {
   .po-tracking-page { --po-track-control: var(--cpats-control-touch); }
   .po-tracking-page :where(input, select) { font-size: var(--cpats-type-16); }
+}
+
+/* Register controls and record surfaces share the existing Purchasing tokens. */
+body:has(.purchasing-portal-header) main.purchasing-workspace.po-tracking-page {
+  padding-block-start: var(--cpats-space-12);
+
+  & > .purchasing-introduction { padding-block: 0; }
+  & > .purchasing-introduction > p { margin-block-end: var(--cpats-space-4); }
+  & > .purchasing-introduction h1 + p { margin-block-start: var(--cpats-space-4); }
+  & .po-tracking-command-bar { align-items: end; }
+  & .po-tracking-field { display: grid; min-width: 0; gap: var(--cpats-space-4); }
+  & .po-tracking-view-filters { padding: 0; }
+  & .po-tracking-utilities { display: flex; flex-wrap: wrap; align-items: start; gap: 0 var(--cpats-space-16); }
+  & .po-tracking-utilities > details { flex: 1 1 20rem; }
+  & .po-tracking-table td:first-child > p + p { font-weight: normal; }
+  & .po-tracking-table td .po-tracking-open { min-width: var(--cpats-control-touch); }
+  & .po-tracking-cards article > :not(:last-child) { margin-block-end: var(--cpats-space-4); }
+  & .po-tracking-record { cursor: pointer; }
+  & .po-tracking-record:hover,
+  & .po-tracking-record:has(.po-tracking-open:focus-visible) { background: var(--portal-mint); }
+  & .po-tracking-record .po-tracking-open:hover { color: var(--portal-forest); }
+  & .po-tracking-exact { display: none; }
+  & .po-tracking-record:has(.po-tracking-open:focus-visible) .po-tracking-exact { display: inline; }
+  & .po-tracking-record:has(.po-tracking-open:focus-visible) .po-tracking-relative { display: none; }
+}
+
+@media (max-width: 47.999rem) {
+  body:has(.purchasing-portal-header) main.po-tracking-page {
+    & .po-tracking-field:has(.po-tracking-view-filters) { width: 100%; }
+    & .po-tracking-field:has(select) { flex: 1 1 auto; }
+    & .po-tracking-utilities > details { flex-basis: 100%; }
+  }
 }

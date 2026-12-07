@@ -8,6 +8,8 @@ For additive features requested by Ma'am Grace or other project proponents, also
 
 ## Implemented additive features
 
+- RR/MR preparation with manual/PO-prefilled web drafts, revision history, school-layout Excel export and revision-linked signed-copy uploads. This does not verify signatures or change Receiving closure; see [the feature note](tasks/rr-mr-preparation.md).
+- Opt-in provisional online cash purchasing: exact-revision BO/Admin review, check release, order evidence, amount-change safeguards, and audit/notification context. This temporary rule is awaiting BO confirmation; see [the workflow note](tasks/provisional-online-purchases.md).
 - Purchasing Office monthly transaction reports with CSV export
 - Purchasing Office order tracking from PO preparation through receiving
 - Responsive behavior checked at phone, tablet, and desktop widths
