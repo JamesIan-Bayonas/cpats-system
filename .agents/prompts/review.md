@@ -22,5 +22,5 @@ PASS 3: QA REVIEW. Do not edit files. Review the page you polished
 4. Defect list: ID | severity (blocker / major / minor) | viewport | state |
    steps | observed | suggested fix.
 5. Verdict: Ship / Fix first. Anything scoring 0 or any blocker means
-   Fix first.
+   Fix first.npm 
 Then stop.
