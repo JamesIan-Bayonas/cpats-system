@@ -7,6 +7,7 @@ import ts from 'typescript';
 import React from 'react';
 import { Role } from '@prisma/client';
 import { ASSET_REGISTER_ROLES } from '../src/shared/asset-access';
+import { TRACK_REQUESTS_PATH } from '../src/shared/notification-destinations';
 
 // Exercise the actual header callbacks without a live account or logout request.
 function harness() {
@@ -20,6 +21,8 @@ function harness() {
     'next/navigation': { usePathname: () => '/dashboard/receiving/new', useRouter: () => ({ push: (path: string) => routes.push(path), refresh: () => routes.push('refresh') }) },
     'next/link': () => null, 'next/image': () => null,
     '@/components/ui/NotificationBell': () => null,
+    '@/components/ui/NotificationUpdates': { TrackRequestsUnreadBadge: () => null },
+    '@/shared/notification-destinations': { TRACK_REQUESTS_PATH },
     '@/components/ui/UnsavedChanges': { useUnsavedNavigation: () => (action: () => unknown) => { guards++; return action(); } },
     '@/shared/asset-access': { ASSET_REGISTER_ROLES },
   };

@@ -8,6 +8,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Role } from '@prisma/client';
 import { ASSET_REGISTER_ROLES } from '../src/shared/asset-access';
+import { TRACK_REQUESTS_PATH } from '../src/shared/notification-destinations';
 
 test('actual header renders the correct navigation on the server for every role before effects run', () => {
   const source = readFileSync('src/components/ui/EnterpriseHeader.tsx', 'utf8');
@@ -21,6 +22,8 @@ test('actual header renders the correct navigation on the server for every role 
     'next/image': () => null,
     '@/components/ui/UnsavedChanges': { useUnsavedNavigation: () => (action: () => void) => action() },
     '@/components/ui/NotificationBell': () => null,
+    '@/components/ui/NotificationUpdates': { TrackRequestsUnreadBadge: () => null },
+    '@/shared/notification-destinations': { TRACK_REQUESTS_PATH },
     '@/shared/asset-access': { ASSET_REGISTER_ROLES },
   };
   vm.runInNewContext(code, { module: compiledModule, exports, require: (id: string) => id.endsWith('.css') ? {} : mocks[id] ?? require(id) });
