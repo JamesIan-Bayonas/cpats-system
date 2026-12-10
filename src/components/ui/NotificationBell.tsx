@@ -4,41 +4,61 @@ import { Bell, CheckCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import NotificationDetailDialog, { type NotificationItem } from './NotificationDetailDialog';
+import { NOTIFICATIONS_CHANGED, notifyNotificationsChanged, UnreadCountBadge, useTrackRequestsUnread } from './NotificationUpdates';
+
+async function markNotificationsRead(body: { notificationId: string } | { all: true }) {
+  const response = await fetch('/api/notifications/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const result = await response.json();
+  if (!response.ok || !result.success) throw new Error('Unable to mark notifications as read.');
+  notifyNotificationsChanged();
+  return result.data.updated as number;
+}
 
 export default function NotificationBell() {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<NotificationItem[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [unreadCount, setUnreadCount] = useState<number | null>(null);
+  const [selection, setSelection] = useState<NotificationItem | null>(null);
+  const [refreshError, setRefreshError] = useState(false);
+  const [markAllError, setMarkAllError] = useState(false);
+  const [markingAll, setMarkingAll] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const selectedItem = items.find((item) => item.id === selectedId) ?? null;
-
-  const loadNotifications = async () => {
-    try {
-      const response = await fetch('/api/notifications?limit=5', { cache: 'no-store' });
-      if (!response.ok) return;
-      const result = await response.json();
-      if (result.success) {
-        setItems(result.data.notifications);
-        setUnreadCount(result.data.unreadCount);
-      }
-    } catch {
-      // The bell remains unobtrusive during temporary network failures.
-    }
-  };
+  const { setCount: setTrackRequestsUnreadCount } = useTrackRequestsUnread();
+  const selectedItem = selection && (items.find((item) => item.id === selection.id && item.readAt) ?? selection);
 
   useEffect(() => {
+    let inFlight: AbortController | undefined;
+    const loadNotifications = async () => {
+      inFlight?.abort();
+      const controller = new AbortController();
+      inFlight = controller;
+      try {
+        const response = await fetch('/api/notifications?limit=5', { cache: 'no-store', signal: controller.signal });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error('Unable to load notifications.');
+        if (controller.signal.aborted) return;
+        setItems(result.data.notifications);
+        setUnreadCount(result.data.unreadCount);
+        setTrackRequestsUnreadCount(result.data.trackRequestsUnreadCount);
+        setRefreshError(false);
+      } catch {
+        if (!controller.signal.aborted) setRefreshError(true);
+      }
+    };
     const initialTimer = window.setTimeout(loadNotifications, 0);
     const timer = window.setInterval(loadNotifications, 60_000);
     const onVisibility = () => { if (document.visibilityState === 'visible') loadNotifications(); };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener(NOTIFICATIONS_CHANGED, loadNotifications);
     return () => {
+      inFlight?.abort();
       window.clearTimeout(initialTimer);
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener(NOTIFICATIONS_CHANGED, loadNotifications);
     };
-  }, []);
+  }, [setTrackRequestsUnreadCount]);
 
   useEffect(() => {
     const closeOutside = (event: MouseEvent) => {
@@ -49,26 +69,25 @@ export default function NotificationBell() {
   }, []);
 
   const markAllRead = async () => {
-    await fetch('/api/notifications/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ all: true }) });
-    setItems((current) => current.map((item) => ({ ...item, readAt: item.readAt || new Date().toISOString() })));
-    setUnreadCount(0);
-  };
-
-  const markRead = async (id: string) => {
-    const item = items.find((candidate) => candidate.id === id);
-    if (item?.readAt) return;
-    const response = await fetch('/api/notifications/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notificationId: id }) });
-    if (!response.ok) throw new Error('Unable to mark notification as read.');
-    setItems((current) => current.map((candidate) => candidate.id === id ? { ...candidate, readAt: new Date().toISOString() } : candidate));
-    setUnreadCount((count) => Math.max(0, count - 1));
+    setMarkingAll(true);
+    setMarkAllError(false);
+    try {
+      await markNotificationsRead({ all: true });
+    } catch {
+      setMarkAllError(true);
+    } finally {
+      setMarkingAll(false);
+    }
   };
 
   const openNotification = async (item: NotificationItem) => {
     setOpen(false);
-    setSelectedId(item.id);
+    setSelection(item);
     setDetailError(null);
     try {
-      await markRead(item.id);
+      if (!item.readAt && await markNotificationsRead({ notificationId: item.id })) {
+        setSelection((current) => current === item ? { ...item, readAt: new Date().toISOString() } : current);
+      }
     } catch {
       setDetailError('This notification opened, but it could not be marked as read. Check your connection and try again.');
     }
@@ -85,11 +104,7 @@ export default function NotificationBell() {
         aria-expanded={open}
       >
         <Bell className="h-4 w-4" />
-        {unreadCount > 0 && (
-          <span className="absolute -right-1.5 -top-1.5 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white">
-            {unreadCount > 99 ? '99+' : unreadCount}
-          </span>
-        )}
+        <UnreadCountBadge count={unreadCount ?? 0} className="absolute -right-1.5 -top-1.5" />
       </button>
 
       {open && (
@@ -97,13 +112,15 @@ export default function NotificationBell() {
           <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900">Notifications</h2>
-              <p className="text-[11px] text-slate-500">{unreadCount ? `${unreadCount} awaiting review` : 'You are all caught up'}</p>
+              <p className="text-[11px] text-slate-500">{unreadCount === null ? (refreshError ? 'Count unavailable' : 'Loading notifications…') : unreadCount ? `${unreadCount} unread` : 'You are all caught up'}</p>
             </div>
-            {unreadCount > 0 && <button onClick={markAllRead} className="flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-900"><CheckCheck className="h-3.5 w-3.5" /> Mark all read</button>}
+            {!!unreadCount && <button onClick={markAllRead} disabled={markingAll} className="flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 disabled:opacity-50"><CheckCheck className="h-3.5 w-3.5" /> Mark all read</button>}
           </div>
+          {refreshError && <p role="status" className="px-4 py-2 text-xs text-amber-900">Notifications could not be refreshed. Any displayed counts are from the last successful refresh.</p>}
+          {markAllError && <p role="status" className="px-4 py-2 text-xs text-amber-900">Marking all notifications as read could not be confirmed. Try again.</p>}
           <div className="max-h-[55dvh] overflow-y-auto">
             {items.length === 0 ? (
-              <p className="px-4 py-8 text-center text-xs text-slate-500">No workflow notifications yet.</p>
+              unreadCount !== null && <p className="px-4 py-8 text-center text-xs text-slate-500">No workflow notifications yet.</p>
             ) : items.map((item) => (
               <article key={item.id} className={`flex items-start border-b border-slate-100 px-3 py-2 ${item.readAt ? '' : 'bg-emerald-50/60'}`}>
                 <button type="button" onClick={() => openNotification(item)} className="min-w-0 flex-1 rounded-lg px-1 py-1 text-left transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-emerald-600" aria-label={`View details for ${item.title}`}>
@@ -127,7 +144,7 @@ export default function NotificationBell() {
       <NotificationDetailDialog
         item={selectedItem}
         readError={detailError}
-        onClose={() => { setSelectedId(null); setDetailError(null); }}
+        onClose={() => { setSelection(null); setDetailError(null); }}
       />
     )}
     </>

@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import { ArrowRight, Building2, CircleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { TrackRequestsUnreadBadge } from '@/components/ui/NotificationUpdates';
+import { TRACK_REQUESTS_PATH } from '@/shared/notification-destinations';
 import waves from './requester-waves.module.css';
 
 // These presentation primitives belong to the Requesting Office only.
@@ -59,5 +61,5 @@ export function RequesterFieldError({ id, message }: { id: string; message?: str
 }
 
 export function TrackRequestsLink() {
-  return <Link href="/dashboard/pr/track" className={requesterSecondaryClass}>Track requests<ArrowRight className="size-4 shrink-0" aria-hidden="true" /></Link>;
+  return <Link href={TRACK_REQUESTS_PATH} className={`${requesterSecondaryClass} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700`}>Track requests<TrackRequestsUnreadBadge /><ArrowRight className="size-4 shrink-0" aria-hidden="true" /></Link>;
 }

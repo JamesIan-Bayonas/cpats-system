@@ -4,7 +4,8 @@ import { actionFeedback, submissionFeedbackError } from '@/components/ui/action-
 
 import { Archive, ArchiveRestore, ArrowLeft, ArrowUpRight, Bell, CheckCheck, Clock3, Inbox, Link2, Mail, MailCheck, MailOpen, ShieldCheck, Trash2, Unlink } from 'lucide-react';
 import Link from 'next/link';
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
+import { NOTIFICATIONS_CHANGED, notifyNotificationsChanged } from '@/components/ui/NotificationUpdates';
 import {
   NotificationDetailBody,
   notificationActionLabel,
@@ -94,6 +95,7 @@ export default function NotificationsPage() {
   const [devCode, setDevCode] = useState<string | null>(null);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -105,36 +107,55 @@ export default function NotificationsPage() {
   const selectedHasUnread = selectedItems.some((item) => !item.readAt);
   const selectedHasRead = selectedItems.some((item) => !!item.readAt);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [notificationResponse, settingsResponse] = await Promise.all([
-        fetch(`/api/notifications?limit=100&view=${activeView}`, { cache: 'no-store' }),
-        fetch('/api/notifications/settings', { cache: 'no-store' }),
-      ]);
-      const notificationResult = await notificationResponse.json();
-      const settingsResult = await settingsResponse.json();
-      if (notificationResult.success) {
-        setItems(notificationResult.data.notifications);
-        setUnreadCount(notificationResult.data.unreadCount);
-        setTrashCount(notificationResult.data.trashCount);
-        setArchiveCount(notificationResult.data.archiveCount);
+  useEffect(() => {
+    let inFlight: AbortController | undefined;
+    const load = async () => {
+      inFlight?.abort();
+      const controller = new AbortController();
+      inFlight = controller;
+      try {
+        const response = await fetch(`/api/notifications?limit=100&view=${activeView}`, { cache: 'no-store', signal: controller.signal });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error('Unable to load notifications.');
+        if (controller.signal.aborted) return;
+        const { notifications, unreadCount, trashCount, archiveCount } = result.data;
+        setItems(notifications);
+        setUnreadCount(unreadCount);
+        setTrashCount(trashCount);
+        setArchiveCount(archiveCount);
+        setLoadError(false);
+      } catch {
+        if (!controller.signal.aborted) setLoadError(true);
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
       }
-      if (settingsResult.success) {
-        setSettings(settingsResult.data);
-        setEmail(settingsResult.data.pendingEmail || settingsResult.data.notificationEmail || '');
-      }
-    } catch {
-      setMessage({ type: 'error', text: 'Notifications could not be loaded. Please refresh the page.' });
-    } finally {
-      setLoading(false);
-    }
+    };
+    const timer = window.setTimeout(load, 0);
+    window.addEventListener(NOTIFICATIONS_CHANGED, load);
+    return () => {
+      inFlight?.abort();
+      window.clearTimeout(timer);
+      window.removeEventListener(NOTIFICATIONS_CHANGED, load);
+    };
   }, [activeView]);
 
   useEffect(() => {
-    const initialTimer = window.setTimeout(load, 0);
-    return () => window.clearTimeout(initialTimer);
-  }, [load]);
+    const controller = new AbortController();
+    const loadSettings = async () => {
+      try {
+        const response = await fetch('/api/notifications/settings', { cache: 'no-store', signal: controller.signal });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error('Unable to load settings.');
+        if (controller.signal.aborted) return;
+        setSettings(result.data);
+        setEmail(result.data.pendingEmail || result.data.notificationEmail || '');
+      } catch {
+        if (!controller.signal.aborted) setMessage({ type: 'error', text: 'Email notification settings could not be loaded. Please refresh the page.' });
+      }
+    };
+    void loadSettings();
+    return () => controller.abort();
+  }, []);
 
   async function apiRequest(url: string, method: 'POST' | 'PATCH', body: object) {
     const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -195,8 +216,7 @@ export default function NotificationsPage() {
     publishMessage(null);
     try {
       await apiRequest('/api/notifications/read', 'POST', { all: true });
-      setItems((current) => current.map((item) => ({ ...item, readAt: item.readAt || new Date().toISOString() })));
-      setUnreadCount(0);
+      notifyNotificationsChanged();
       actionFeedback('Notifications marked as read', 'All Inbox notifications are now marked as read.');
     } catch (error) {
       publishMessage({ type: 'error', text: error instanceof Error ? error.message : 'Notifications could not be marked as read.' });
@@ -209,8 +229,7 @@ export default function NotificationsPage() {
     const item = items.find((entry) => entry.id === id);
     if (!item?.readAt) {
       await apiRequest('/api/notifications/read', 'POST', { notificationId: id });
-      setItems((current) => current.map((entry) => entry.id === id ? { ...entry, readAt: new Date().toISOString() } : entry));
-      if (activeView === 'inbox') setUnreadCount((count) => Math.max(0, count - 1));
+      notifyNotificationsChanged();
     }
   };
 
@@ -229,6 +248,10 @@ export default function NotificationsPage() {
   };
 
   const changeView = (view: 'inbox' | 'archive' | 'trash') => {
+    if (view === activeView) return;
+    setLoading(true);
+    setLoadError(false);
+    setItems([]);
     setActiveView(view);
     setSelectedIds([]);
     setSelectedId(null);
@@ -246,7 +269,7 @@ export default function NotificationsPage() {
         type: 'success',
         text: `${result.updated} notification${result.updated === 1 ? '' : 's'} ${action === 'archive' ? 'archived' : action === 'unarchive' ? 'returned to Inbox' : action === 'markRead' ? 'marked as read' : 'marked as unread'}.`,
       });
-      await load();
+      notifyNotificationsChanged();
     } catch (error) {
       publishMessage({ type: 'error', text: error instanceof Error ? error.message : 'The notification action could not be completed.' });
     } finally {
@@ -278,7 +301,7 @@ export default function NotificationsPage() {
           ? `${affected} notification${affected === 1 ? '' : 's'} moved to Trash.`
           : `${affected} notification${affected === 1 ? '' : 's'} permanently deleted. Procurement records were not changed.`,
       }, trashDialog.mode === 'move' ? 'warning' : 'error');
-      await load();
+      notifyNotificationsChanged();
     } catch (error) {
       setTrashError(error instanceof Error ? error.message : 'The notification action could not be completed.');
       submissionFeedbackError(error);
@@ -294,7 +317,7 @@ export default function NotificationsPage() {
       await apiRequest('/api/notifications/trash', 'POST', { action: 'restore', notificationIds: ids });
       setSelectedIds([]);
       publishMessage({ type: 'success', text: `${ids.length} notification${ids.length === 1 ? '' : 's'} restored to the inbox.` });
-      await load();
+      notifyNotificationsChanged();
     } catch (error) {
       publishMessage({ type: 'error', text: error instanceof Error ? error.message : 'The notifications could not be restored.' });
     } finally {
@@ -321,11 +344,12 @@ export default function NotificationsPage() {
       </div>
 
       {message && <div role="status" className={`mb-5 rounded-xl border px-4 py-3 text-sm ${message.type === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-800'}`}>{message.text}</div>}
+      {loadError && <p role="status" className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Notifications could not be refreshed. Any displayed results are from the last successful refresh. Refresh the page to try again.</p>}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.55fr)_minmax(300px,0.75fr)]">
         <section className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-5">
-            <div className="flex items-center gap-3"><span className="rounded-lg bg-emerald-50 p-2 text-emerald-700"><Bell className="h-4 w-4" /></span><div><h2 className="text-sm font-bold text-slate-900">Workflow activity</h2><p className="text-xs text-slate-500">{activeView === 'inbox' ? `${unreadCount} unread notification${unreadCount === 1 ? '' : 's'}` : activeView === 'archive' ? `${archiveCount} archived notification${archiveCount === 1 ? '' : 's'}` : `${trashCount} notification${trashCount === 1 ? '' : 's'} in trash`}</p></div></div>
+            <div className="flex items-center gap-3"><span className="rounded-lg bg-emerald-50 p-2 text-emerald-700"><Bell className="h-4 w-4" /></span><div><h2 className="text-sm font-bold text-slate-900">Workflow activity</h2><p className="text-xs text-slate-500">{loading ? 'Loading notifications…' : loadError ? 'Count unavailable' : activeView === 'inbox' ? `${unreadCount} unread notification${unreadCount === 1 ? '' : 's'}` : activeView === 'archive' ? `${archiveCount} archived notification${archiveCount === 1 ? '' : 's'}` : `${trashCount} notification${trashCount === 1 ? '' : 's'} in trash`}</p></div></div>
             {activeView === 'inbox' && unreadCount > 0 && <button type="button" disabled={saving} onClick={markAllRead} className="flex min-h-10 items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:text-emerald-900 disabled:opacity-50"><CheckCheck className="h-4 w-4" />Mark all read</button>}
           </div>
 
@@ -338,7 +362,7 @@ export default function NotificationsPage() {
           {selectedItem ? (
             <NotificationInlineReader
               item={selectedItem}
-              readError={detailError}
+              readError={detailError || (loadError && !selectedItem.readAt ? 'The read state could not be refreshed.' : null)}
               onBack={() => {
                 setSelectedId(null);
                 setDetailError(null);
@@ -372,7 +396,7 @@ export default function NotificationsPage() {
             </div>
           )}
 
-          {loading ? <p className="px-5 py-12 text-center text-sm text-slate-500">Loading notifications…</p> : items.length === 0 ? (
+          {loading ? <p className="px-5 py-12 text-center text-sm text-slate-500">Loading notifications…</p> : items.length === 0 ? !loadError && (
             <div className="px-5 py-14 text-center">{activeView === 'inbox' ? <Bell className="mx-auto h-8 w-8 text-slate-300" /> : activeView === 'archive' ? <Archive className="mx-auto h-8 w-8 text-slate-300" /> : <Trash2 className="mx-auto h-8 w-8 text-slate-300" />}<p className="mt-3 text-sm font-semibold text-slate-700">{activeView === 'inbox' ? 'No notifications yet' : activeView === 'archive' ? 'Archive is empty' : 'Trash is empty'}</p><p className="mt-1 text-xs text-slate-500">{activeView === 'inbox' ? 'New work will appear here when it reaches your role.' : activeView === 'archive' ? 'Archived notifications remain available here for reference.' : 'Notifications moved to trash will remain recoverable here until their scheduled deletion date.'}</p></div>
           ) : <div className="divide-y divide-slate-100">{items.map((item) => (
             <article key={item.id} className={`group flex min-w-0 flex-wrap items-start gap-2 px-3 py-3 transition-colors hover:bg-slate-50 focus-within:bg-slate-50 sm:flex-nowrap sm:gap-3 sm:px-4 ${activeView === 'inbox' && !item.readAt ? 'bg-emerald-50/50' : 'bg-white'}`}>

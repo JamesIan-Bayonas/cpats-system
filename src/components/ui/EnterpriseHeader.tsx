@@ -7,6 +7,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import { Role } from '@prisma/client';
 import { useUnsavedNavigation } from '@/components/ui/UnsavedChanges';
 import NotificationBell from '@/components/ui/NotificationBell';
+import { TrackRequestsUnreadBadge } from '@/components/ui/NotificationUpdates';
+import { TRACK_REQUESTS_PATH } from '@/shared/notification-destinations';
 import { ASSET_REGISTER_ROLES } from '@/shared/asset-access';
 import './compact-header.css';
 import type { HeaderAccount } from '@/shared/header-account';
@@ -114,7 +116,7 @@ export default function EnterpriseHeader({ initialUser = null, activeRole: propR
   // Define workflow routes and permitted roles
   const navigationSteps: NavigationStep[] = [
     { name: 'New Request', number: '01A', href: '/dashboard/pr/new', allowedRoles: [Role.Requesting_Office] },
-    { name: 'Track Requests', number: '01B', href: '/dashboard/pr/track', allowedRoles: [Role.Requesting_Office] },
+    { name: 'Track Requests', number: '01B', href: TRACK_REQUESTS_PATH, allowedRoles: [Role.Requesting_Office] },
     { name: 'Business Eval', number: '02', href: '/dashboard/pr/evaluate-business', allowedRoles: [Role.Business_Office] },
     { name: 'Admin Sign-Off', number: '03', href: '/dashboard/pr/approve-admin', allowedRoles: [Role.Admin_Office] },
     { name: 'PO Generation', number: '04A', href: '/dashboard/po/new', allowedRoles: [Role.Purchasing_Office] },
@@ -174,7 +176,7 @@ export default function EnterpriseHeader({ initialUser = null, activeRole: propR
       }}>
         {authorizedSteps.map(step => {
           const { label, Icon } = presentation(step);
-          return <Link key={step.href} href={step.href} onClick={event => { handleWorkflowNavigation(event, step); setMobileOpen(false); }} aria-current={pathname === step.href ? 'page' : undefined} className="cpats-header-link"><>{Icon ? <Icon className="size-4 shrink-0" aria-hidden="true" /> : <span className="font-mono text-xs">{step.number}</span>}{label}</></Link>;
+          return <Link key={step.href} href={step.href} onClick={event => { handleWorkflowNavigation(event, step); setMobileOpen(false); }} aria-current={pathname === step.href ? 'page' : undefined} className="cpats-header-link"><>{Icon ? <Icon className="size-4 shrink-0" aria-hidden="true" /> : <span className="font-mono text-xs">{step.number}</span>}{label}{step.href === TRACK_REQUESTS_PATH && <TrackRequestsUnreadBadge />}</></Link>;
         })}
         <HelpNavigationLink active={pathname === '/dashboard/help'} />
       </nav>

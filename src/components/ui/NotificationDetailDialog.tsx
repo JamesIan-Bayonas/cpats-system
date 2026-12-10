@@ -4,6 +4,7 @@ import { ArrowUpRight, Bell, CalendarDays, CircleCheck, FileText, X } from 'luci
 import { usePathname } from 'next/navigation';
 import { createPortal } from 'react-dom';
 import { useEffect, useId, useRef } from 'react';
+import { notificationDestination, TRACK_REQUESTS_PATH } from '@/shared/notification-destinations';
 
 export interface NotificationItem {
   id: string;
@@ -20,7 +21,7 @@ export interface NotificationItem {
 }
 
 const ACTION_LABELS: Record<string, string> = {
-  '/dashboard/pr/track': 'Track this request',
+  [TRACK_REQUESTS_PATH]: 'Track this request',
   '/dashboard/pr/evaluate-business': 'Open budget review',
   '/dashboard/pr/approve-admin': 'Open approval workspace',
   '/dashboard/po/new': 'Open PO preparation',
@@ -34,24 +35,24 @@ export function notificationRequestReference(message: string): string | null {
 }
 
 export function notificationActionLabel(actionPath: string): string {
-  return ACTION_LABELS[actionPath.split('?')[0]] ?? 'Open this workspace';
+  return ACTION_LABELS[notificationDestination(actionPath)] ?? 'Open this workspace';
 }
 
 export function notificationActionPath(item: NotificationItem): string {
   if (!item.prId) return item.actionPath;
-  const path = item.actionPath.split('?')[0];
+  const path = notificationDestination(item.actionPath);
   const params = new URLSearchParams({ prId: item.prId });
-  if ((path === '/dashboard/pr/track' || path === '/dashboard/audit') && item.sourceAuditLogId) params.set('auditLogId', item.sourceAuditLogId);
+  if ((path === TRACK_REQUESTS_PATH || path === '/dashboard/audit') && item.sourceAuditLogId) params.set('auditLogId', item.sourceAuditLogId);
   return `${path}?${params}`;
 }
 
 export function notificationWorkspacePath(item: NotificationItem): string {
-  const path = item.actionPath.split('?')[0];
-  return path === '/dashboard/pr/track' ? '/dashboard/pr/new' : path;
+  const path = notificationDestination(item.actionPath);
+  return path === TRACK_REQUESTS_PATH ? '/dashboard/pr/new' : path;
 }
 
 export function notificationWorkspaceLabel(item: NotificationItem): string {
-  return item.actionPath.startsWith('/dashboard/pr/track') ? 'Open requester workspace' : 'Open workspace';
+  return notificationDestination(item.actionPath) === TRACK_REQUESTS_PATH ? 'Open requester workspace' : 'Open workspace';
 }
 
 export function NotificationDetailBody({
@@ -93,7 +94,7 @@ export function NotificationDetailBody({
 
       <div className="mt-5 flex items-center gap-2 border-t border-slate-100 pt-4 text-xs text-slate-500">
         <CircleCheck className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
-        <span>{item.readAt ? 'Marked as read' : 'Marking as read…'}</span>
+        <span>{item.readAt ? 'Marked as read' : readError ? 'Read state unavailable' : 'Marking as read…'}</span>
       </div>
 
       {readError && (
