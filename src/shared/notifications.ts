@@ -3,6 +3,7 @@ import { EmailOutboxStatus, PRStatus, Role } from '@prisma/client';
 import { prisma } from '@/shared/prisma';
 import { getEmailDeliveryMode, sendEmail } from '@/shared/email';
 import { onlinePurchaseNotice } from '@/shared/online-purchase';
+import { TRACK_REQUESTS_PATH } from '@/shared/notification-destinations';
 
 const NOTIFICATION_TARGETS: Partial<Record<PRStatus, { role: Role; title: string; actionPath: string }>> = {
   [PRStatus.Pending_Business_Approval]: {
@@ -179,7 +180,7 @@ export async function dispatchNotificationForAuditLog(auditLogId: string): Promi
 
     for (const recipient of recipients) {
       const recipientTarget = recipient.role === Role.Requesting_Office
-        ? requesterUpdate && { title: requesterUpdate.title, actionPath: `/dashboard/pr/track?prId=${auditLog.prId}&auditLogId=${auditLog.id}` }
+        ? requesterUpdate && { title: requesterUpdate.title, actionPath: `${TRACK_REQUESTS_PATH}?prId=${auditLog.prId}&auditLogId=${auditLog.id}` }
         : businessUpdate && recipient.role === Role.Business_Office ? businessUpdate
         : target && recipient.role === target.role ? target : undefined;
       if (!recipientTarget) continue;

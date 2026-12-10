@@ -6,6 +6,7 @@ import * as crypto from 'node:crypto';
 import ts from 'typescript';
 import { EmailOutboxStatus, PRStatus, Role } from '@prisma/client';
 import * as policy from '../src/shared/online-purchase';
+import { TRACK_REQUESTS_PATH } from '../src/shared/notification-destinations';
 
 test('committed online events notify the next office and owning requester without false PO-prepared or credit-path changes', async () => {
   for (const event of ['SUBMIT', 'BO_APPROVE', 'BO_RETURN', 'ADMIN_APPROVE', 'ADMIN_RETURN', 'RELEASE_CHECK', 'RECORD_ORDER', 'CREATE_ONLINE_PO', 'CREATE_OTHER_PO']) {
@@ -22,6 +23,7 @@ test('committed online events notify the next office and owning requester withou
     };
     const modules: Record<string, unknown> = {
       crypto, '@prisma/client': { EmailOutboxStatus, Role, PRStatus }, '@/shared/prisma': { prisma }, '@/shared/online-purchase': policy,
+      '@/shared/notification-destinations': { TRACK_REQUESTS_PATH },
       '@/shared/email': { getEmailDeliveryMode: () => 'log', sendEmail: () => { throw new Error('No live mail allowed'); } },
     };
     const exports: { dispatchNotificationForAuditLog?: (id: string) => Promise<void> } = {};
@@ -31,6 +33,7 @@ test('committed online events notify the next office and owning requester withou
     });
     await exports.dispatchNotificationForAuditLog!('event');
     assert.deepEqual(failures, []);
+    assert.equal(created.find(row => row.recipientId === Role.Requesting_Office)?.actionPath, '/dashboard/pr/track?prId=request&auditLogId=event');
     if (event === 'CREATE_ONLINE_PO') {
       assert.equal(created.length, 1);
       assert.equal(created[0].recipientId, Role.Requesting_Office);

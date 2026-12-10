@@ -4,13 +4,14 @@ import EnterpriseHeader from '@/components/ui/EnterpriseHeader';
 import DmcCrestWatermark from '@/components/ui/DmcCrestWatermark';
 import CpatsToaster from '@/components/ui/CpatsToaster';
 import { UnsavedChangesProvider } from '@/components/ui/UnsavedChanges';
+import { NotificationUpdatesProvider } from '@/components/ui/NotificationUpdates';
 import { headers } from 'next/headers';
 import { initialHeaderAccount } from '@/shared/header-account';
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const initialUser = initialHeaderAccount(await headers());
   return (
-    <UnsavedChangesProvider><div className="cpats-dashboard-shell relative bg-slate-50 font-sans text-slate-900 antialiased flex flex-col">
+    <UnsavedChangesProvider><NotificationUpdatesProvider><div className="cpats-dashboard-shell relative bg-slate-50 font-sans text-slate-900 antialiased flex flex-col">
       {/* Centralized Institutional Seal Watermark */}
       <DmcCrestWatermark />
 
@@ -22,6 +23,6 @@ export default async function DashboardLayout({ children }: { children: React.Re
       <div className="cpats-dashboard-content relative z-10">
         {children}
       </div>
-    </div></UnsavedChangesProvider>
+    </div></NotificationUpdatesProvider></UnsavedChangesProvider>
   );
 }
