@@ -4,6 +4,8 @@
 
 'use client';
 
+import { DecisionSubmit } from '@/components/ui/DecisionSubmit';
+
 import { useUnsavedForm } from '@/components/ui/UnsavedChanges';
 import { SubmissionFeedback } from '@/components/ui/SubmissionFeedback';
 import { describeSubmissionIssue, SubmissionResponseError, type SubmissionIssue } from '@/shared/submission-feedback';
@@ -17,20 +19,20 @@ import { AdminRecordedDecision, AdminStatusBadge } from '@/components/admin/Admi
 import { Role, PRStatus } from '@prisma/client';
 import { AuthUser } from '@/shared/session';
 import AdminRequestPanels, { AdminPendingReviews } from '@/components/admin/AdminRequestPanels';
-import { WaitingTime } from '@/components/ui/QueueFilters';
+import { SuccessBanner } from '@/components/business/BusinessUI';
+import { describeItem, summarizeItems } from '@/shared/requisition-item-presentation';
+import { isFiscalResubmission } from '@/shared/queue-insights';
 import { AdminDecisionContext } from '@/components/admin/AdminDecisionContext';
 import {
   PageShell,
   StageHeader,
   Card,
   ErrorBanner,
-  SuccessBanner,
   FieldLabel,
   FieldError,
   inputClass,
   CheckItem,
   ReviewWorkspace,
-  ActionButton,
   QueueTask, AdminSection, AdminEmptySelection, AdminFinalAction, DecisionButtonGroup,
 } from '@/components/admin/AdminUI';
 
@@ -45,7 +47,7 @@ interface ZodFormErrors {
   adminProofFilePath?: ZodSubErrors;
 }
 
-interface ItemPayloadNode {
+interface ItemPayloadNode { details?: unknown;
   itemName: string;
   quantity: number;
   unitPrice?: number;
@@ -57,8 +59,6 @@ interface AuditLogNode {
   previousState: PRStatus | null;
   newState: PRStatus;
   remarks: string | null;
-  businessNecessityVerified?: boolean | null;
-  businessBudgetAvailable?: boolean | null;
   actor: { email: string; role: Role };
 }
 
@@ -66,7 +66,6 @@ interface PendingAdminPRNode {
   id: string;
   justification: string;
   status: PRStatus;
-  isDirectPoBypass?: boolean;
   adminProofFilePath?: string | null;
   createdAt: string;
   department: {
@@ -82,27 +81,14 @@ function latestAdminDecision(record: PendingAdminPRNode): AuditLogNode | undefin
     log.actor.role === Role.Admin_Office &&
     log.previousState === PRStatus.Pending_Admin_Approval &&
     (log.newState === PRStatus.Approved_Awaiting_PO ||
+      log.newState === PRStatus.Pending_Business_Revision ||
       log.newState === PRStatus.Returned_for_Correction ||
       log.newState === PRStatus.Declined),
   );
 }
 
-function deriveItemSummaryTitle(itemsPayload: unknown): string {
-  if (!itemsPayload || !Array.isArray(itemsPayload) || itemsPayload.length === 0) {
-    return 'Executive Purchase Requisition';
-  }
-
-  const items = itemsPayload as ItemPayloadNode[];
-  const firstItemName = items[0]?.itemName?.trim() || 'Requested Item';
-  const firstItemQty = items[0]?.quantity || 1;
-
-  if (items.length === 1) {
-    return `${firstItemName} (x${firstItemQty})`;
-  }
-
-  return `${firstItemName} (x${firstItemQty}) +${items.length - 1} more item${
-    items.length - 1 > 1 ? 's' : ''
-  }`;
+function historyOutcome(decision?: AuditLogNode) {
+  return decision?.newState === PRStatus.Pending_Business_Revision ? PRStatus.Returned_for_Correction : decision?.newState;
 }
 
 const isImageFile = (path?: string | null) => {
@@ -137,10 +123,6 @@ export default function AdminOfficeApprovalPage() {
   const [attachedFileName, setAttachedFileName] = useState<string | null>(null);
   const [proofUploading, setProofUploading] = useState(false);
 
-  // Mandatory Signatory Verification Checkboxes
-  const [checkedPR, setCheckedPR] = useState<boolean>(false);
-  const [checkedPOAuth, setCheckedPOAuth] = useState<boolean>(false);
-  const [checkedPurchaseAuth, setCheckedPurchaseAuth] = useState<boolean>(false);
 
   // Queue Storage
   const [adminQueue, setAdminQueue] = useState<PendingAdminPRNode[]>([]);
@@ -164,7 +146,7 @@ export default function AdminOfficeApprovalPage() {
   } | null>(null);
   const notificationTargetHandled = useRef(false);
   const [notificationEventTarget, setNotificationEventTarget] = useState<{ prId: string; eventId?: string } | null>(null);
-  const guard = useUnsavedForm(primarySegment + prId, { action, remarks, isOption1Enabled, option1ProofFilePath, checkedPR, checkedPOAuth, checkedPurchaseAuth }, { enabled: !userLoading && activeUser?.role === Role.Admin_Office && primarySegment === 'ACTION_REQUIRED' && !!prId, blocked: (isPending || proofUploading) && !!prId });
+  const guard = useUnsavedForm(primarySegment + prId, { action, remarks, isOption1Enabled, option1ProofFilePath }, { enabled: !userLoading && activeUser?.role === Role.Admin_Office && primarySegment === 'ACTION_REQUIRED' && !!prId, blocked: (isPending || proofUploading) && !!prId });
 
   useEffect(() => {
     fetch('/api/auth/me')
@@ -211,6 +193,7 @@ export default function AdminOfficeApprovalPage() {
         ? (queueResult.value || []).filter(
           (item: PendingAdminPRNode) =>
             item.status === PRStatus.Pending_Admin_Approval ||
+            item.status === PRStatus.Pending_Business_Revision ||
             item.status === PRStatus.Returned_for_Correction ||
             item.status === PRStatus.Declined,
         )
@@ -317,13 +300,6 @@ export default function AdminOfficeApprovalPage() {
     }
 
     if (action === 'APPROVE') {
-      if (!checkedPR || !checkedPOAuth || !checkedPurchaseAuth) {
-        setSystemError(
-          'COMPLIANCE EXCEPTION: All three regulatory authorization check-boxes must be actively validated.',
-        );
-        return;
-      }
-
       if (
         isOption1Enabled &&
         (!option1ProofFilePath || option1ProofFilePath.trim().length === 0)
@@ -339,8 +315,6 @@ export default function AdminOfficeApprovalPage() {
       action === 'APPROVE'
         ? remarks.trim().length >= 5
           ? remarks
-          : selectedPR?.isDirectPoBypass
-            ? 'Fast-Track Executive Logged: Verified with attached Executive Pre-Approved Letter. Authorized for Purchase Order generation.'
             : `Executive approval granted by Admin Office.`
         : remarks;
 
@@ -390,7 +364,7 @@ export default function AdminOfficeApprovalPage() {
         if (action) decisionFeedback(action, prId, 'Admin');
         setSuccessStatus({
           action,
-          message: action === 'APPROVE' ? 'Approval saved. The request is ready for Purchasing Office to prepare its purchase order.' : action === 'RETURN_FOR_CORRECTION' ? 'Return saved. The Requesting Office can revise the same request using your feedback.' : 'Decline saved. This request is final; its department can reuse the details in a new request.',
+          message: action === 'APPROVE' ? 'Approval saved. The request is ready for Purchasing Office to prepare its purchase order.' : action === 'RETURN_FOR_CORRECTION' ? 'Return saved. Business Office will review your feedback and decide whether the requester needs to make changes.' : 'Decline saved. This request is final; its department can reuse the details in a new request.',
         });
 
         setPrId('');
@@ -399,9 +373,6 @@ export default function AdminOfficeApprovalPage() {
         setIsOption1Enabled(false);
         setOption1ProofFilePath('');
         setAttachedFileName(null);
-        setCheckedPR(false);
-        setCheckedPOAuth(false);
-        setCheckedPurchaseAuth(false);
 
         await syncAdminWorkspaceQueue(activeUser.role);
         router.refresh();
@@ -443,7 +414,7 @@ export default function AdminOfficeApprovalPage() {
   );
   const decisionHistoryQueue = adminHistory;
   const filteredHistoryQueue = decisionHistoryQueue.filter((item) =>
-    historySubFilter === 'ALL' || latestAdminDecision(item)?.newState === (
+    historySubFilter === 'ALL' || historyOutcome(latestAdminDecision(item)) === (
       historySubFilter === 'APPROVED' ? PRStatus.Approved_Awaiting_PO
         : historySubFilter === 'RETURNED' ? PRStatus.Returned_for_Correction : PRStatus.Declined
     ),
@@ -453,21 +424,23 @@ export default function AdminOfficeApprovalPage() {
       ? actionRequiredQueue
       : filteredHistoryQueue;
 
-  const queueTasks: (QueueTask & { decisionStatus?: PRStatus; officeCode: string; dateTime: string })[] = displayedQueue.map((task) => ({
+  const queueTasks: (QueueTask & { decisionStatus?: PRStatus; officeCode: string; dateTime: string; reviewCue?: string; category?: string; savedName?: string })[] = displayedQueue.map((task) => ({
     id: task.id,
-    title: deriveItemSummaryTitle(task.itemsPayload),
+    reviewCue: primarySegment === 'ACTION_REQUIRED' && isFiscalResubmission(task) ? 'Revised evaluation resubmitted' : undefined,
+    ...summarizeItems(task.itemsPayload),
     subtitle: primarySegment === 'DECISION_HISTORY'
-      ? `${task.department?.code || 'OVPA'} • ${latestAdminDecision(task)?.newState === PRStatus.Approved_Awaiting_PO ? 'APPROVED' : latestAdminDecision(task)?.newState === PRStatus.Returned_for_Correction ? 'RETURNED' : 'DECLINED'}`
-      : task.isDirectPoBypass ? `${task.department?.code || 'OVPA'} • PRE-APPROVED` : task.department?.code || 'OVPA',
+      ? `${task.department?.code || 'OVPA'} • ${historyOutcome(latestAdminDecision(task)) === PRStatus.Approved_Awaiting_PO ? 'APPROVED' : historyOutcome(latestAdminDecision(task)) === PRStatus.Returned_for_Correction ? 'RETURNED' : 'DECLINED'}`
+      : task.department?.code || 'OVPA',
     createdAt: task.createdAt, department: `${task.department.code} · ${task.department.name}`, status: task.status, timing: task,
     officeCode: task.department.code,
-    decisionStatus: primarySegment === 'DECISION_HISTORY' ? latestAdminDecision(task)?.newState : undefined,
+    decisionStatus: primarySegment === 'DECISION_HISTORY' ? historyOutcome(latestAdminDecision(task)) : undefined,
     dateTime: primarySegment === 'DECISION_HISTORY' ? latestAdminDecision(task)?.createdAt || task.createdAt : task.createdAt,
     dateLabel: new Date(primarySegment === 'DECISION_HISTORY' ? latestAdminDecision(task)?.createdAt || task.createdAt : task.createdAt).toLocaleDateString(),
     justificationPreview: task.justification,
   }));
 
   const selectedPR = (primarySegment === 'DECISION_HISTORY' ? adminHistory : adminQueue).find((req) => req.id === prId);
+  const selectedSummary = summarizeItems(selectedPR?.itemsPayload);
   const isDecisionHistoryRecord = primarySegment === 'DECISION_HISTORY';
 
   const itemsList: ItemPayloadNode[] =
@@ -484,55 +457,59 @@ export default function AdminOfficeApprovalPage() {
     return acc + price * item.quantity;
   }, 0);
 
-  const authorizationCount =
-    Number(checkedPR) + Number(checkedPOAuth) + Number(checkedPurchaseAuth);
-
   const selectedActionLabel =
     action === 'APPROVE'
       ? 'Approve requisition'
       : action === 'RETURN_FOR_CORRECTION'
-        ? 'Return for correction'
+        ? 'Return to Business'
         : action === 'DECLINE'
           ? 'Decline requisition'
           : 'No decision selected';
 
-  const selectedActionDescription = action === 'APPROVE' ? 'Approval authorizes the Purchasing Office to prepare the purchase order.' : action === 'RETURN_FOR_CORRECTION' ? 'The request is returned with your feedback through the existing correction process.' : action === 'DECLINE' ? 'The request will be declined. Your reason remains in its decision history.' : 'Choose an outcome above before recording the Admin Office decision.';
+  const selectedActionDescription = action === 'RETURN_FOR_CORRECTION'
+    ? 'Business Office will review your feedback and either revise its evaluation or forward corrections to the requesting department.'
+    : action === 'DECLINE' ? 'This closes the original request. Your reason stays in its history.'
+    : action === 'APPROVE' ? 'Approval sends this request to Purchasing for purchase order preparation.'
+    : 'Choose a decision to continue.';
 
   const changeView = (segment: 'ACTION_REQUIRED' | 'DECISION_HISTORY', filter: typeof historySubFilter = 'ALL', selected = '') => guard.request(() => {
     setPrimarySegment(segment); setHistorySubFilter(filter); setPrId(selected); setAction(''); setRemarks('');
-    setCheckedPR(false); setCheckedPOAuth(false); setCheckedPurchaseAuth(false);
     setSystemError(null); setSubmissionIssue(null); setFieldErrors(null); setNotificationEventTarget(null);
   });
   const decisions = decisionHistoryQueue.map(record => ({ record, decision: latestAdminDecision(record) }))
     .sort((a, b) => new Date(b.decision?.createdAt || 0).getTime() - new Date(a.decision?.createdAt || 0).getTime());
   const historyCounts = [PRStatus.Approved_Awaiting_PO, PRStatus.Returned_for_Correction, PRStatus.Declined]
-    .map(status => decisions.filter(({ decision }) => decision?.newState === status).length);
+    .map(status => decisions.filter(({ decision }) => historyOutcome(decision) === status).length);
   const historyFilters = <div role="group" aria-label="Admin decision history filters" className="admin-history-filters">
     {([['ALL', 'All', decisionHistoryQueue.length], ['APPROVED', 'Approved', historyCounts[0]], ['RETURNED', 'Returned', historyCounts[1]], ['DECLINED', 'Declined', historyCounts[2]]] as const).map(([key, label, count]) =>
       <button key={key} type="button" aria-pressed={historySubFilter === key} onClick={() => guard.request(() => { setHistorySubFilter(key); setPrId(''); })}>{label} {count}</button>)}
   </div>;
   const caughtUp = !queueLoading && !systemError && primarySegment === 'ACTION_REQUIRED' && actionRequiredQueue.length === 0 && !selectedPR;
 
+  const queueViews = <div role="group" aria-label="Executive queue view" className="admin-view-segments">
+          {([['ACTION_REQUIRED', 'Action required', actionRequiredQueue.length], ['DECISION_HISTORY', 'Decision history', decisionHistoryQueue.length]] as const).map(([key, label, count]) =>
+            <button key={key} type="button" aria-pressed={primarySegment === key} onClick={() => changeView(key, historySubFilter)}>{label} <span>({queueLoading ? '…' : count})</span></button>)}
+        </div>;
+
   return (
     <PageShell>
-      <StageHeader title="Executive requisition review" />
-      <p className="mb-5 text-sm"><Link href="/dashboard/po/online" className="inline-flex min-h-11 items-center font-semibold text-emerald-800 underline">Review provisional online purchase amounts</Link></p>
+      <StageHeader title="Executive requisition review" action={
+        <Link href="/dashboard/po/online" className="admin-online-shortcut inline-flex max-w-full items-center gap-2 rounded-lg border text-xs font-semibold">
+          Review online purchase amounts <ExternalLink className="size-3.5 shrink-0" aria-hidden="true" />
+        </Link>
+      } />
       <SubmissionFeedback issue={submissionIssue} />
       {systemError && (!submissionIssue || systemError !== submissionIssue.message) && <ErrorBanner>{systemError}</ErrorBanner>}
       {primarySegment === 'DECISION_HISTORY' && historyError && <ErrorBanner>{historyError}</ErrorBanner>}
-      {successStatus && <SuccessBanner tone={successStatus.action === 'DECLINE' ? 'decline' : successStatus.action === 'RETURN_FOR_CORRECTION' ? 'warning' : 'success'}>{successStatus.message}</SuccessBanner>}
+      {successStatus && <SuccessBanner tone={successStatus.action === 'DECLINE' ? 'decline' : successStatus.action === 'RETURN_FOR_CORRECTION' ? 'warning' : 'success'} action={<button type="button" onClick={() => changeView('DECISION_HISTORY')}>View history</button>}>{successStatus.message}</SuccessBanner>}
 
-      <div role="group" aria-label="Executive queue view" className="admin-view-segments">
-        {([['ACTION_REQUIRED', 'Action required', actionRequiredQueue.length], ['DECISION_HISTORY', 'Decision history', decisionHistoryQueue.length]] as const).map(([key, label, count]) =>
-          <button key={key} type="button" aria-pressed={primarySegment === key} onClick={() => changeView(key, historySubFilter)}>{label} <span>({queueLoading ? '…' : count})</span></button>)}
-      </div>
-      {caughtUp ? <section className="admin-caught-up" aria-labelledby="admin-caught-up-title">
+      {caughtUp ? <>{queueViews}<section className="admin-caught-up" aria-labelledby="admin-caught-up-title">
         <div className="admin-caught-up-message"><span className="admin-caught-up-icon"><CheckCircle2 className="size-8" aria-hidden="true" /></span><h2 id="admin-caught-up-title" className="mt-4 text-xl font-semibold">All caught up</h2><p className="mt-2 text-sm text-slate-600">No requests are awaiting Admin Office review</p></div>
         <div className="admin-recent-decisions"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-sm font-semibold">Recent decisions</h3><button type="button" onClick={() => changeView('DECISION_HISTORY')}>View decision history →</button></div>
-          {historyError ? <p role="alert" className="mt-3 text-sm text-rose-800">{historyError}</p> : decisions.length ? <ul>{decisions.slice(0, 3).map(({ record, decision }) => <li key={record.id}><button type="button" onClick={() => changeView('DECISION_HISTORY', 'ALL', record.id)} className="admin-recent-row"><span className="min-w-0 flex-1"><span className="line-clamp-2 text-sm font-semibold">{deriveItemSummaryTitle(record.itemsPayload)}</span><span className="mt-1 block text-xs text-slate-600">{record.department.code} · {decision && new Date(decision.createdAt).toLocaleDateString()}</span></span>{decision && <AdminStatusBadge status={decision.newState} label={decision.newState === PRStatus.Approved_Awaiting_PO ? 'Approved' : undefined} />}</button></li>)}</ul> : <p className="mt-4 text-sm text-slate-600">No Admin decisions have been recorded yet.</p>}
+          {historyError ? <p role="alert" className="mt-3 text-sm text-rose-800">{historyError}</p> : decisions.length ? <ul>{decisions.slice(0, 3).map(({ record, decision }) => <li key={record.id}><button type="button" onClick={() => changeView('DECISION_HISTORY', 'ALL', record.id)} className="admin-recent-row"><span className="min-w-0 flex-1"><span className="line-clamp-2 text-sm font-semibold">{summarizeItems(record.itemsPayload).title}</span><span className="mt-1 block text-xs text-slate-600">{record.department.code} · {decision && new Date(decision.createdAt).toLocaleDateString()}</span></span>{decision && <AdminStatusBadge status={decision.newState} label={decision.newState === PRStatus.Approved_Awaiting_PO ? 'Approved' : undefined} />}</button></li>)}</ul> : <p className="mt-4 text-sm text-slate-600">No Admin decisions have been recorded yet.</p>}
         </div>
-      </section> :
-      <ReviewWorkspace toolbar={primarySegment === 'DECISION_HISTORY' ? historyFilters : undefined} queueTitle={primarySegment === 'ACTION_REQUIRED' ? 'Executive review queue' : 'Decision history'} tasks={queueTasks} loading={queueLoading}
+      </section></> :
+      <ReviewWorkspace queueViews={queueViews} toolbar={primarySegment === 'DECISION_HISTORY' ? historyFilters : undefined} queueTitle={primarySegment === 'ACTION_REQUIRED' ? 'Executive review queue' : 'Decision history'} tasks={queueTasks} loading={queueLoading}
         viewKey={primarySegment + ':' + historySubFilter}
         emptyMessage={primarySegment === 'ACTION_REQUIRED' ? 'No requests are awaiting Admin Office review.' : 'No matching Admin Office decisions were found.'}
         selectionLabel={primarySegment === 'DECISION_HISTORY' ? 'Viewing' : 'In review'}
@@ -540,55 +517,44 @@ export default function AdminOfficeApprovalPage() {
         selectedId={prId}
         onSelect={(id) => guard.request(() => {
           setNotificationEventTarget(null);
-          setPrId(id); setAction(''); setRemarks(''); setCheckedPR(false); setCheckedPOAuth(false); setCheckedPurchaseAuth(false);
+          setPrId(id); setAction(''); setRemarks('');
           setFieldErrors(null); setSystemError(null); setSubmissionIssue(null);
-          const pr = adminQueue.find((item) => item.id === id);
-          if (pr?.status === PRStatus.Pending_Admin_Approval) {
-            setAction('APPROVE'); setCheckedPR(true); setCheckedPOAuth(true); setCheckedPurchaseAuth(true);
-          }
           setIsOption1Enabled(false); setOption1ProofFilePath(''); setAttachedFileName(null);
         })}>
-        {!selectedPR ? <AdminEmptySelection kind="request" /> : <form onSubmit={handleAdminApproval} className="admin-review-form min-w-0 space-y-4" aria-busy={isPending}>
+        {!selectedPR ? <AdminEmptySelection kind="request" /> : <form onSubmit={handleAdminApproval} className="admin-review-form min-w-0" aria-busy={isPending}>
           <input type="text" required readOnly tabIndex={-1} aria-label="Selected requisition reference" className="sr-only" value={prId} />
           {fieldErrors?.prId?._errors && <FieldError>{fieldErrors.prId._errors[0]}</FieldError>}
 
-          {!isDecisionHistoryRecord && <AdminFinalAction title={selectedActionLabel} description={selectedActionDescription}>
-            <DecisionButtonGroup value={action} onChange={setAction} returnLabel="Return" />
-            {fieldErrors?.action?._errors && <FieldError>{fieldErrors.action._errors[0]}</FieldError>}
-            <ActionButton type="submit" aria-describedby="admin-decision-explanation" disabled={isPending}>{isPending ? 'Saving decision…' : 'Submit decision'}</ActionButton>
-          </AdminFinalAction>}
 
           <AdminRequestPanels key={primarySegment + selectedPR.id + (notificationEventTarget?.prId === selectedPR.id ? notificationEventTarget.eventId || '' : '')}
-            requestId={selectedPR.id} title={deriveItemSummaryTitle(selectedPR.itemsPayload)} status={selectedPR.status} departmentCode={selectedPR.department.code} readOnly={isDecisionHistoryRecord} logs={selectedPR.auditLogs}
+            requestId={selectedPR.id} title={selectedSummary.title} category={selectedSummary.category} status={selectedPR.status} departmentCode={selectedPR.department.code} readOnly={isDecisionHistoryRecord} logs={selectedPR.auditLogs}
+            metadata={<>
+              <span>{selectedPR.department.name}</span>
+              <span>Submitted <time dateTime={selectedPR.createdAt}>{new Date(selectedPR.createdAt).toLocaleDateString()}</time></span>
+            </>}
+            fiscalResubmission={isFiscalResubmission(selectedPR)}
             notificationEventId={notificationEventTarget?.prId === selectedPR.id ? notificationEventTarget.eventId : undefined}
             overview={<>
           {isDecisionHistoryRecord && <AdminRecordedDecision decision={latestAdminDecision(selectedPR)} />}
-          <section aria-label="Request overview" className="admin-surface min-w-0 rounded-lg border border-slate-200 bg-white">
-            <h2 className="text-base font-semibold text-slate-950">Request overview</h2>
-            <p className="mt-2 text-xs text-emerald-800">{selectedPR.isDirectPoBypass ? 'Executive pre-approved' : 'Standard review'}</p>
-            <dl className="admin-overview-grid mt-3 grid min-w-0 gap-4">
-              <div className="min-w-0"><dt className="text-xs text-slate-600">Originating office</dt><dd className="mt-1 break-words text-sm font-medium leading-6 text-slate-900 [overflow-wrap:anywhere]">{selectedPR.department.name} ({selectedPR.department.code})</dd></div>
-              <div><dt className="text-xs text-slate-600">Submitted</dt><dd className="mt-1 text-sm font-medium leading-6 text-slate-900">{new Date(selectedPR.createdAt).toLocaleDateString()}</dd></div>
-              <div><dt className="text-xs text-slate-600">Request scope</dt><dd className="mt-1 text-sm font-medium leading-6 text-slate-900">{itemsList.length} line item{itemsList.length === 1 ? '' : 's'}</dd></div>
-              <div className="min-w-0"><dt className="text-xs text-slate-600">Estimated value</dt><dd className={`mt-1 break-words text-sm leading-6 tabular-nums [overflow-wrap:anywhere] ${hasPrices ? 'font-semibold text-slate-900' : 'text-slate-500'}`}>{hasPrices ? formatPeso(calculatedGrandTotal) : 'Not provided'}</dd></div>
-              <div><dt className="text-xs text-slate-600">Time in current stage</dt><dd><WaitingTime record={selectedPR} /></dd></div>
-            </dl>
+          <section aria-labelledby="admin-request-reason" className="admin-request-reason">
+            <h3 id="admin-request-reason" className="text-base font-semibold">Reason for the request</h3>
+            <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{selectedPR.justification}</p>
           </section>
 
-          <AdminSection title="Reason for the request" description="The justification saved by the Requesting Office."><p className="whitespace-pre-wrap break-words text-sm leading-6 text-slate-700 [overflow-wrap:anywhere]">{selectedPR.justification}</p></AdminSection>
-          <AdminSection title="Requested items" description="Review the saved item details and quantities before recording a decision.">
+          <AdminSection title="Requested items">
             {itemsList.length > 0 ? <ol className="space-y-3">{itemsList.map((item, idx) => {
               const unitPrice = item.unitPrice || 0;
               const subtotal = unitPrice * item.quantity;
+              const { shortName, category, specifications } = describeItem(item.itemName, item.details);
               return <li key={idx} className="admin-item-row grid min-w-0 gap-3 rounded-lg border border-slate-200 p-3">
-                <div className="min-w-0"><p className="text-xs text-slate-600">Item {idx + 1}</p><p className="mt-1 whitespace-pre-wrap break-words text-sm font-medium leading-6 text-slate-900 [overflow-wrap:anywhere]">{item.itemName}</p></div>
+                <div className="min-w-0"><p className="text-xs text-slate-600">Item {idx + 1}</p><p className="mt-1 whitespace-pre-wrap break-words text-sm font-medium leading-6 text-slate-900 [overflow-wrap:anywhere]">{shortName}</p>{category && <p className="text-xs text-slate-600">{category}</p>}{specifications && <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700 [overflow-wrap:anywhere]">{specifications}</p>}</div>
                 <dl className={`grid min-w-0 gap-3 ${hasPrices ? 'sm:grid-cols-3' : ''}`}>
                   <div><dt className="text-xs text-slate-600">Quantity</dt><dd className="mt-1 text-sm font-semibold tabular-nums text-slate-900">{item.quantity}</dd></div>
                   {hasPrices && <><div className="min-w-0"><dt className="text-xs text-slate-600">Unit price</dt><dd className="mt-1 break-words text-sm tabular-nums text-slate-900 [overflow-wrap:anywhere]">{unitPrice > 0 ? formatPeso(unitPrice) : '—'}</dd></div><div className="min-w-0"><dt className="text-xs text-slate-600">Subtotal</dt><dd className="mt-1 break-words text-sm font-semibold tabular-nums text-slate-900 [overflow-wrap:anywhere]">{subtotal > 0 ? formatPeso(subtotal) : '—'}</dd></div></>}
                 </dl>
               </li>;
             })}</ol> : <p className="text-sm leading-6 text-slate-600">No itemized schedule is available for this requisition.</p>}
-            {hasPrices && <p className="mt-4 break-words border-t border-slate-200 pt-4 text-sm font-semibold tabular-nums text-emerald-900 [overflow-wrap:anywhere]">Estimated total: {formatPeso(calculatedGrandTotal)}</p>}
+            <p className="mt-2 text-sm text-slate-700">{itemsList.length} line item{itemsList.length === 1 ? '' : 's'} · Estimated value: {hasPrices ? formatPeso(calculatedGrandTotal) : 'Not provided'}</p>
           </AdminSection>
 
             </>}
@@ -596,25 +562,33 @@ export default function AdminOfficeApprovalPage() {
               {isDecisionHistoryRecord ? <AdminDecisionContext status={selectedPR.status} logs={selectedPR.auditLogs} /> : <AdminPendingReviews logs={selectedPR.auditLogs || []} />}
           {selectedPR.adminProofFilePath && <AdminSection title="Supporting approval document" description="The saved executive approval evidence attached to this request.">
             <a href={selectedPR.adminProofFilePath} target="_blank" rel="noreferrer" className="inline-flex min-h-11 flex-wrap items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900 hover:bg-emerald-100"><ExternalLink className="size-4 shrink-0" aria-hidden="true" />Open source document<span className="text-xs font-normal">(opens in a new tab)</span></a>
-            {isImageFile(selectedPR.adminProofFilePath) ? <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-2"><img src={selectedPR.adminProofFilePath} alt="Pre-Approved Executive Letter" className="mx-auto max-h-[40dvh] w-auto max-w-full rounded-md object-contain" /></div> : <p className="mt-4 flex items-center gap-2 text-sm text-slate-700"><FileText className="size-5 shrink-0" aria-hidden="true" />Attached executive approval document</p>}
+            {isImageFile(selectedPR.adminProofFilePath) ? <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-2"><img src={selectedPR.adminProofFilePath} alt="Saved approval document" className="mx-auto max-h-[40dvh] w-auto max-w-full rounded-md object-contain" /></div> : <p className="mt-4 flex items-center gap-2 text-sm text-slate-700"><FileText className="size-5 shrink-0" aria-hidden="true" />Saved approval document</p>}
             <p className="mt-3 break-all font-mono text-xs leading-5 text-slate-600">{selectedPR.adminProofFilePath}</p>
           </AdminSection>}
 
               {!selectedPR.adminProofFilePath && <Card><p className="text-sm text-slate-600">No supporting approval document is saved for this request.</p></Card>}
             </>} />
-          <div id="admin-decision-controls" tabIndex={-1} className="min-w-0 space-y-4 focus:outline-none">
+          <div id="admin-decision-controls" tabIndex={-1} hidden={isDecisionHistoryRecord} className="min-w-0 focus:outline-none">
           {!isDecisionHistoryRecord && <>
+            <AdminSection id="admin-decision-choices-heading" title="Admin Office decision">
+              <DecisionButtonGroup returnLabel="Return to Business" value={action} onChange={(decision) => {
+                setAction(decision);
+                if (decision !== 'APPROVE') {
+                  requestAnimationFrame(() => {
+                    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                    document.getElementById('admin-remarks-section')?.closest('section')?.scrollIntoView({
+                      block: 'nearest',
+                      behavior: reducedMotion ? 'instant' : 'smooth',
+                    });
+                  });
+                }
+              }} />
+              {fieldErrors?.action?._errors && <FieldError>{fieldErrors.action._errors[0]}</FieldError>}
+              {selectedActionDescription && <p id="admin-decision-explanation" className="mt-2 text-xs leading-5 text-slate-600">{selectedActionDescription}</p>}
+            </AdminSection>
 
-            {action === 'APPROVE' && <AdminSection title="Required executive authorizations" description="All three authorizations are required to approve this requisition.">
-              <p className={`mb-4 text-sm font-medium ${authorizationCount === 3 ? 'text-emerald-800' : 'text-slate-700'}`}>{authorizationCount} of 3 verified</p>
-              <div className="space-y-3">
-                <CheckItem id="chk-pr" checked={checkedPR} onChange={setCheckedPR} label="Approval of Purchase Request" description="Official verification that requested purchase aligns with institutional academic objectives." />
-                <CheckItem id="chk-po" checked={checkedPOAuth} onChange={setCheckedPOAuth} label="Authorization to Prepare Purchase Order" description="Granting Purchasing Office clearance to bind vendor specifications and generate hard copy PO." />
-                <CheckItem id="chk-item" checked={checkedPurchaseAuth} onChange={setCheckedPurchaseAuth} label="Authorization to Procure Requested Items" description="Authorizing business disbursement and financial check release." />
-              </div>
-              <div className="mt-4 border-t border-slate-200 pt-4">
-                <CheckItem id="chk-option1-toggle" checked={isOption1Enabled} onChange={(checked) => { setIsOption1Enabled(checked); if (!checked) { setOption1ProofFilePath(''); setAttachedFileName(null); } }} label="Enable Option 1: Off-Campus Remote Sign-Off" description="Use only when the Head of Office is off-campus and granted remote approval via messaging." />
-              </div>
+            {action === 'APPROVE' && <AdminSection title="Remote sign-off">
+              <CheckItem id="chk-option1-toggle" checked={isOption1Enabled} onChange={(checked) => { setIsOption1Enabled(checked); if (!checked) { setOption1ProofFilePath(''); setAttachedFileName(null); } }} label="Enable Option 1: Off-Campus Remote Sign-Off" description="Use only when the Head of Office is off-campus and granted remote approval via messaging." />
               {isOption1Enabled && <div className="mt-4 min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-4">
                 <h3 className="text-sm font-semibold text-slate-900">Remote approval evidence</h3><p id="remote-proof-help" className="mt-1 text-sm leading-6 text-slate-600">Attach the message screenshot or remote sign-off document supporting this authorization. PDF or image.</p>
                 {attachedFileName || option1ProofFilePath ? <div className="mt-4 flex min-w-0 flex-col gap-3 rounded-lg border border-emerald-200 bg-white p-3 sm:flex-row sm:items-start sm:justify-between">
@@ -624,15 +598,19 @@ export default function AdminOfficeApprovalPage() {
                 {fieldErrors?.adminProofFilePath?._errors && <FieldError id="remote-proof-error">{fieldErrors.adminProofFilePath._errors[0]}</FieldError>}
               </div>}
             </AdminSection>}
-            {(action === 'APPROVE' || action === 'RETURN_FOR_CORRECTION' || action === 'DECLINE') && <AdminSection title={action === 'APPROVE' ? 'Executive remarks' : action === 'RETURN_FOR_CORRECTION' ? 'Corrections required' : 'Reason for declining'}>
-              <FieldLabel htmlFor="admin-remarks">{action === 'APPROVE' ? 'Executive remarks (optional)' : action === 'RETURN_FOR_CORRECTION' ? 'Reason for return for correction' : 'Reason for declining'}</FieldLabel>
-              <textarea id="admin-remarks" required={action !== 'APPROVE'} rows={action === 'APPROVE' ? 3 : 4} className={`${inputClass(!!fieldErrors?.remarks)} resize-y`} placeholder={action === 'APPROVE' ? 'Add an executive note for the audit trail, if needed…' : action === 'RETURN_FOR_CORRECTION' ? 'Detail the specific corrections required for the department…' : 'Document the reason for declining this request…'} value={remarks} onChange={(e) => setRemarks(e.target.value)} aria-invalid={Boolean(fieldErrors?.remarks?._errors?.length)} aria-describedby={`admin-remarks-help${fieldErrors?.remarks?._errors?.length ? ' admin-remarks-error' : ''}`} />
+            {(action === 'APPROVE' || action === 'RETURN_FOR_CORRECTION' || action === 'DECLINE') && <AdminSection id="admin-remarks-section" title={action === 'APPROVE' ? 'Executive remarks' : action === 'RETURN_FOR_CORRECTION' ? 'Corrections required' : 'Reason for declining'}>
+              <FieldLabel htmlFor="admin-remarks">{action === 'APPROVE' ? 'Executive remarks (optional)' : action === 'RETURN_FOR_CORRECTION' ? 'Reason for return' : 'Reason for declining'}</FieldLabel>
+              <textarea id="admin-remarks" required={action !== 'APPROVE'} rows={action === 'APPROVE' ? 2 : 3} className={`${inputClass(!!fieldErrors?.remarks)} resize-y`} placeholder={action === 'APPROVE' ? 'Add an executive note for the audit trail, if needed…' : action === 'RETURN_FOR_CORRECTION' ? 'Detail the specific corrections required for the department…' : 'Document the reason for declining this request…'} value={remarks} onChange={(e) => setRemarks(e.target.value)} aria-invalid={Boolean(fieldErrors?.remarks?._errors?.length)} aria-describedby={`admin-remarks-help${fieldErrors?.remarks?._errors?.length ? ' admin-remarks-error' : ''}`} />
               <p id="admin-remarks-help" className="mt-2 text-xs leading-5 text-slate-600">{action === 'APPROVE' ? 'Optional. The existing default approval note is used when a full note is not provided.' : 'At least 5 characters. This explanation becomes part of the requisition audit trail.'}</p>
               {fieldErrors?.remarks?._errors && <FieldError id="admin-remarks-error">{fieldErrors.remarks._errors[0]}</FieldError>}
             </AdminSection>}
-            <p id="admin-decision-explanation" className="text-xs leading-5 text-slate-600">{selectedActionDescription}</p>
           </>}
           </div>
+          {!isDecisionHistoryRecord && <AdminFinalAction title={selectedActionLabel} description={selectedActionDescription}>
+            <DecisionSubmit office="admin" action={action} pending={isPending}
+              disabled={action !== 'APPROVE' && remarks.trim().length < 5}
+              describedBy="admin-decision-explanation" />
+          </AdminFinalAction>}
         </form>}
       </ReviewWorkspace>}
     </PageShell>

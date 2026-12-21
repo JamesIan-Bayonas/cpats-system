@@ -24,7 +24,7 @@ test('Admin panels expose three categories and visible Overview; decision action
     const html = renderToStaticMarkup(<AdminRequestPanels requestId="saved-request" title="Equipment" status={PRStatus.Returned_for_Correction} departmentCode="CCS" readOnly={readOnly} logs={[event]} overview={<p>Saved overview data</p>} reviews={<p>Saved review data</p>} />);
     assert.equal(html.match(/role="tab" /g)?.length, 3);
     assert.match(html, /Overview/); assert.match(html, /Reviews &amp; documents/); assert.match(html, /Workflow history/);
-    assert.match(html, /Copy reference/); assert.match(html, /Saved overview data/);
+    assert.match(html, /aria-label="Copy request reference [^"]+"/); assert.match(html, /Saved overview data/);
     assert.match(html, /View return feedback/);
     assert.doesNotMatch(html, /Go to decision/);
     assert.doesNotMatch(html, /<form|type="submit"|<details/);
@@ -37,9 +37,9 @@ test('embedded Admin history preserves exact notification anchor and chronologic
   assert.match(html, /Saved return reason/); assert.match(html, /admin@example.invalid/);
   assert.doesNotMatch(html, /<details|<summary/);
 });
-test('pending saved fiscal reviews retain true/false/missing confirmation meaning and are read-only', () => {
+test('pending saved fiscal reviews remain read-only and omit retired confirmations', () => {
   const fiscal = { ...event, actor: { role: Role.Business_Office, email: 'finance@example.invalid' }, newState: PRStatus.Pending_Admin_Approval, businessNecessityVerified: true, businessBudgetAvailable: false };
   const html = renderToStaticMarkup(<AdminPendingReviews logs={[fiscal]} />);
-  assert.match(html, /Confirmed/); assert.match(html, /Not confirmed/); assert.match(html, /finance@example.invalid/);
+  assert.doesNotMatch(html, /Saved fiscal confirmations|Purchase necessity|Budget availability/); assert.match(html, /finance@example.invalid/);
   assert.doesNotMatch(html, /<input|<button|<form/);
 });

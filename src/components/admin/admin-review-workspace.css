@@ -47,9 +47,6 @@
 .admin-detail-tab:hover { color: #064e3b; background: #f8fafc; }
 .admin-surface { padding: var(--cpats-space-16); }
 .admin-overview-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
-.admin-reference-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cpats-space-8); min-width: 0; }
-.admin-reference-row > code { flex: 1; }
-.admin-approval-page .admin-copy-button { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; min-width: var(--admin-control-height); padding: var(--cpats-space-4); }
 @media (min-width: 80rem) {
   .admin-item-row { grid-template-columns: minmax(0, 1fr) minmax(0, 40%); }
 }
@@ -72,7 +69,7 @@
 .admin-action-buttons { display: flex; flex-wrap: wrap; gap: var(--cpats-space-8); min-width: 0; width: 100%; }
 .admin-action-buttons > button { flex: 1; padding-inline: var(--cpats-space-12); }
 .admin-decision-choices { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
-.admin-approval-page .admin-decision-choice { padding: var(--cpats-space-8) var(--cpats-space-12); }
+.admin-approval-page .admin-decision-choice { min-height: var(--admin-control-height); padding: var(--cpats-space-8) var(--cpats-space-12); }
 .admin-check-item { min-height: var(--admin-control-height); }
 @media (max-width: 63.999rem) {
   .admin-review-form:has(.admin-action-bar) { padding-bottom: calc(var(--admin-action-height, 8rem) + var(--cpats-space-16)); }
@@ -137,4 +134,116 @@ body:has(.admin-approval-page),
 }
 @media (pointer: coarse) {
   .admin-approval-page :where(input:not([type="checkbox"]):not([type="radio"]), textarea, select) { font-size: var(--cpats-type-16); }
+}
+
+main#review-viewport-page {
+  & .admin-review-form { gap: var(--cpats-space-8); }
+  & .admin-request-summary {
+    display: grid;
+    gap: var(--cpats-space-4);
+    margin-block: 0;
+    padding: var(--cpats-space-4) var(--cpats-space-12);
+  }
+  & .admin-request-summary .admin-detail-tabs {
+    gap: var(--cpats-space-8);
+    margin-top: 0;
+    padding-block: 0;
+  }
+  & .admin-request-summary .review-reference-button { min-height: 28px; }
+  & .admin-review-form .admin-action-bar { padding-block: var(--cpats-space-4); }
+  & #admin-decision-controls > .admin-surface {
+    padding-block: var(--cpats-space-8);
+  }
+  & #admin-decision-controls > .admin-surface > div {
+    margin-top: var(--cpats-space-4);
+  }
+  & #admin-decision-controls :is(#admin-decision-explanation, #admin-remarks-help) {
+    margin-top: var(--cpats-space-4);
+  }
+  & #admin-decision-controls > section:has(#admin-remarks-section) {
+    scroll-margin-bottom: calc(var(--admin-action-height, 0px) + var(--cpats-space-8));
+  }
+  & #admin-decision-controls:not([hidden]),
+  & .admin-request-panels > div[role="tabpanel"]:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cpats-space-8);
+  }
+  & #admin-decision-controls:not([hidden]) { gap: var(--cpats-space-4); }
+}
+
+@media (pointer: coarse) {
+  main#review-viewport-page .admin-request-summary :is(.review-reference-button, .admin-detail-tab) {
+    min-height: var(--cpats-control-touch);
+  }
+}
+
+/* Let long Admin records use the page scrollbar. The queue keeps its own bounded list. */
+body:has(main#review-viewport-page.admin-approval-page) { overflow: auto; }
+main#review-viewport-page.admin-approval-page {
+  height: auto;
+  overflow: visible;
+}
+main#review-viewport-page.admin-approval-page .admin-review-workspace {
+  height: auto;
+  grid-template-rows: auto auto;
+}
+main#review-viewport-page.admin-approval-page .admin-details { overflow: visible; padding: 0; }
+main#review-viewport-page.admin-approval-page .admin-request-summary {
+  position: static;
+  padding: 8px 12px;
+  box-shadow: none;
+}
+main#review-viewport-page.admin-approval-page .admin-list-scroll {
+  max-height: max(12rem, calc(100dvh - 19rem));
+}
+.admin-approval-page.requisition-review-theme .admin-page-title { font-weight: 600; }
+.cpats-dashboard-shell:has(.admin-approval-page.requisition-review-theme) #cpats-header {
+  font-family: var(--font-source-sans), sans-serif;
+}
+.admin-online-shortcut {
+  align-self: flex-start;
+  min-height: 2rem;
+  padding: var(--cpats-space-4) var(--cpats-space-8);
+  border-color: var(--portal-line);
+  background: var(--color-white);
+  color: var(--portal-forest);
+}
+.admin-online-shortcut:hover { background: var(--portal-mint); }
+@media (min-width: 40rem) {
+  .admin-online-shortcut { align-self: center; }
+}
+@media (pointer: coarse) {
+  .admin-online-shortcut { min-height: var(--cpats-control-touch); }
+}
+.admin-request-reason {
+  padding: 10px 12px;
+  border-inline-start: 4px solid var(--portal-forest);
+  border-radius: var(--cpats-radius);
+  background: var(--portal-mint);
+  color: var(--portal-ink);
+}
+.admin-review-form .admin-surface { padding: 8px 12px; }
+.admin-review-form .admin-item-row { padding: 6px 10px; }
+.admin-approval-page .admin-detail-tabs { flex-wrap: wrap; }
+@media (min-width: 64rem) {
+  main#review-viewport-page.admin-approval-page .admin-review-workspace {
+    grid-template-columns: minmax(16rem, 26%) minmax(0, 1fr);
+  }
+  .admin-review-form .admin-item-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 40%);
+  }
+}
+
+main#review-viewport-page.admin-approval-page .admin-portal-list-tools { display: flex; }
+.admin-portal-list-tools .admin-history-filters { order: 1; flex-basis: 100%; }
+.admin-review-form [aria-labelledby="admin-decision-choices-heading"] > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.admin-review-form .admin-item-row :is(p, dd) { margin-top: 0; }
+
+.admin-review-form .admin-action-bar .admin-action-buttons { justify-content: flex-end; }
+.admin-review-form .admin-action-bar .admin-action-buttons > button { flex: 0 1 auto; }
+@media (min-width: 64rem) {
+  main#review-viewport-page.admin-approval-page .admin-list-body { flex: 1; }
+  main#review-viewport-page.admin-approval-page .admin-list-pagination { margin-top: auto; }
+  main#review-viewport-page.admin-approval-page .admin-action-bar { position: static; }
 }

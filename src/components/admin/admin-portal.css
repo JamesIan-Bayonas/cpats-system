@@ -52,16 +52,6 @@
 .admin-portal-progress small { display: block; margin-top: var(--cpats-space-4); font-size: var(--cpats-type-12); }
 .admin-portal-workspace .admin-action-bar { border-color: var(--request-line); border-radius: var(--cpats-radius); background: white; box-shadow: var(--request-shadow); }
 .admin-portal-workspace .admin-action-buttons { align-items: center; }
-.admin-portal-workspace .admin-decision-choices { display: flex; flex-wrap: wrap; gap: var(--cpats-space-8); }
-.admin-portal-workspace .admin-decision-choices > div > p { display: none; }
-.admin-portal-workspace .admin-decision-choice { min-height: var(--cpats-control-touch); padding-inline: var(--cpats-space-8); }
-.admin-portal-workspace .admin-decision-choice > span { justify-content: center; gap: var(--cpats-space-4); white-space: nowrap; }
-.admin-portal-workspace .admin-decision-choice[data-decision="APPROVE"] { background: var(--request-forest); border-color: var(--request-forest); color: white; }
-.admin-portal-workspace .admin-decision-choice[data-decision="RETURN_FOR_CORRECTION"] { border-color: #b45309; color: #92400e; background: white; }
-.admin-portal-workspace .admin-decision-choice[data-decision="DECLINE"] { border-color: #be123c; color: #9f1239; background: white; }
-.admin-portal-workspace .admin-decision-choice[aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: 2px; box-shadow: var(--request-shadow); }
-.admin-portal-workspace .admin-decision-choice[data-decision="APPROVE"][aria-pressed="true"] { outline-color: var(--request-emerald); }
-.admin-portal-workspace .admin-action-buttons > button[type="submit"] { background: var(--request-forest); }
 .admin-portal-workspace .admin-action-buttons > button[type="submit"]:disabled { background: #cbd5e1; color: #334155; }
 .admin-caught-up { min-height: 0; overflow-y: auto; background: white; border: 1px solid var(--request-line); border-radius: var(--cpats-radius); box-shadow: var(--request-shadow); }
 .admin-caught-up-message { padding: var(--cpats-space-32); text-align: center; }
@@ -95,8 +85,6 @@
 }
 @media (max-width: 63.999rem) {
   .admin-portal-workspace .admin-action-bar { border-radius: 0; }
-  .admin-portal-workspace .admin-action-buttons > .admin-decision-choices { width: 100%; }
-  .admin-portal-workspace .admin-decision-choices > div { flex: 1; }
   .admin-account-trigger { font-size: var(--cpats-type-12); }
 }
 @media (max-width: 47.999rem) {
