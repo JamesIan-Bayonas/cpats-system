@@ -37,7 +37,7 @@ export async function GET(request: NextRequest) {
       const parsed = RequestDraftPayloadSchema.safeParse(draft.payload);
       const first = parsed.success ? parsed.data.items[0] : null;
       return { id: draft.id, version: draft.version, updatedAt: draft.updatedAt,
-        title: first ? (first.specs.trim() || first.category).slice(0, 160) : 'Unfinished request',
+        title: first ? (first.name?.trim() || first.specs.trim() || first.category).slice(0, 160) : 'Unfinished request',
         itemCount: parsed.success ? parsed.data.items.length : 0,
       };
     });

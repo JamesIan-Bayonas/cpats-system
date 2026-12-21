@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { RequestDraftPayloadSchema, type RequestDraftPayload } from './request-draft.schema';
 
 export const RequestTemplatePayloadSchema = z.object({
-  items: RequestDraftPayloadSchema.shape.items.refine(items => items.every(item => item.specs.trim().length > 0 && Number.isInteger(item.quantity) && item.quantity > 0), 'Give each template item specifications and a positive whole quantity.'),
+  items: RequestDraftPayloadSchema.shape.items.refine(items => items.every(item => item.editingCategory === undefined && (item.name ?? item.specs).trim().length > 0 && Number.isInteger(item.quantity) && item.quantity > 0), 'Confirm categories and provide item names and positive whole quantities.'),
   justification: RequestDraftPayloadSchema.shape.justification,
 }).strict();
 export type RequestTemplatePayload = z.infer<typeof RequestTemplatePayloadSchema>;

@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { PRStatus, Role } from '@prisma/client';
 import { z } from 'zod';
-import { CreatePRSchema } from '../src/validation/pr.schema';
+import { StandardPRSchema } from '../src/validation/pr.schema';
 import * as draftSchemas from '../src/validation/request-draft.schema';
 import * as workflowConflict from '../src/shared/workflow-conflict';
 
@@ -61,7 +61,7 @@ function harness(options: { role?: Role; user?: string; department?: string; aut
   const modules = {
     'next/server': { NextResponse: { json: (body: Reply['body'], init?: { status?: number; headers?: Row }) => ({ body, status: init?.status ?? 200, headers: init?.headers }) } },
     '@prisma/client': { Role, PRStatus }, zod: { z },
-    '@/validation/pr.schema': { CreatePRSchema }, '@/validation/request-draft.schema': draftSchemas,
+    '@/validation/pr.schema': { StandardPRSchema }, '@/validation/request-draft.schema': draftSchemas,
     '@/shared/workflow-conflict': workflowConflict,
     '@/shared/evidence': { assertEvidenceReferences: async () => {}, EvidenceError: class extends Error {} },
     '@/shared/rbac': { authorizeRequest: async (_: unknown, allowed: Role) => options.authenticated === false ? { success: false, response: { status: 401, body: { success: false } } } : (options.role ?? Role.Requesting_Office) !== allowed ? { success: false, response: { status: 403, body: { success: false } } } : { success: true, user: { id: options.user ?? 'owner', departmentId: options.department ?? 'department' } } },
@@ -99,7 +99,6 @@ test('incomplete save and resume preserve exact raw fields and proof; no procure
   assert.equal(h.requests.length, 0); assert.equal(h.audits.length, 0); assert.equal(h.notifications.length, 0);
   assert.equal((h.drafts[0]).ownerId, 'owner'); assert.equal(h.drafts[0].departmentId, 'department');
   assert.equal((await h.submit({ ...complete, justification: '', draftId, draftVersion: 1 })).status, 422);
-  assert.equal((await h.submit({ ...complete, isDirectPoBypass: true, draftId, draftVersion: 1 })).status, 422);
   assert.equal(h.drafts[0].version, 1); assert.equal(h.requests.length, 0);
 });
 
@@ -176,6 +175,7 @@ test('valid draft submission uses current edits and existing Business entry; ret
     assert.equal((await h.submit(body)).status, 201);
     assert.equal(h.requests.length, 1); assert.equal(h.requests[0].status, PRStatus.Pending_Business_Approval);
     assert.equal(h.requests[0].justification, complete.justification);
+    assert.equal(h.requests[0].isDirectPoBypass, false); assert.equal(h.requests[0].adminProofFilePath, null);
     assert.equal(h.requests[0].creatorId, 'owner'); assert.equal(h.requests[0].departmentId, 'department');
     assert.equal(h.audits[0].previousState, null); assert.equal(h.audits[0].newState, PRStatus.Pending_Business_Approval);
     assert.equal(h.drafts[0].submittedRequestId, requestId);
@@ -232,15 +232,45 @@ test('returned correction and declined reuse retain evidence, feedback, ownershi
     const record = { id: requestId, departmentId: 'department', status: PRStatus.Returned_for_Correction, justification: complete.justification, itemsPayload: complete.items, isDirectPoBypass: true, adminProofFilePath: '/uploads/existing.pdf', auditLogs: [feedback] };
     h.requests.push(record);
     const returned = await h.template('returned'); assert.equal(returned.status, 200);
+    assert.equal((returned.body.data as Row).isDirectPoBypass, true);
     assert.deepEqual((returned.body.data as Row).returnFeedback, feedback); assert.equal((returned.body.data as Row).adminProofFilePath, record.adminProofFilePath);
-    assert.equal((await h.correct({ ...complete, prId: requestId })).status, 200);
+    assert.equal((await h.correct({ ...complete, prId: requestId, isDirectPoBypass: true, adminProofFilePath: '/uploads/replacement.pdf' })).status, 200);
+    assert.equal(h.requests[0].adminProofFilePath, record.adminProofFilePath);
     assert.equal(h.requests.length, 1); assert.equal(h.requests[0].status, PRStatus.Pending_Business_Approval); assert.equal(h.drafts.length, 0);
     assert.equal((await h.correct({ ...complete, prId: requestId })).status, 409);
     const declined = harness(); declined.requests.push({ ...record, status: PRStatus.Declined });
     const template = await declined.template('declined'); assert.equal(template.status, 200); assert.deepEqual((template.body.data as Row).feedback, feedback);
+    for (const key of ['itemsPayload', 'justification', 'adminProofFilePath', 'isDirectPoBypass'] as const) {
+      assert.deepEqual((template.body.data as Row)[key], record[key]);
+      assert.deepEqual((returned.body.data as Row)[key], record[key]);
+    }
     assert.equal((await declined.submit()).status, 201); assert.equal(declined.requests[0].status, PRStatus.Declined); assert.equal(declined.requests.length, 2); assert.notEqual(declined.requests[0].id, declined.requests[1].id);
+    assert.equal(declined.requests[1].isDirectPoBypass, false);
+    assert.equal(declined.requests[1].adminProofFilePath, null);
     declined.requests[0].departmentId = 'other'; assert.equal((await declined.template('declined')).status, 404);
   }
   const stale = harness({ claimLoses: true }); stale.requests.push({ id: requestId, departmentId: 'department', status: PRStatus.Returned_for_Correction });
   assert.equal((await stale.correct({ ...complete, prId: requestId })).status, 409); assert.equal(stale.audits.length, 0);
+});
+
+test('Admin revision stays read-only until forwarded, then both reasons accompany same-ID correction', async () => {
+  const h = harness();
+  const admin = { id: 'admin', previousState: PRStatus.Pending_Admin_Approval, newState: PRStatus.Pending_Business_Revision,
+    actor: { role: Role.Admin_Office }, remarks: 'Confirm quantity' };
+  const business = { id: 'current', previousState: PRStatus.Pending_Business_Revision, newState: PRStatus.Returned_for_Correction,
+    actor: { role: Role.Business_Office }, remarks: 'Attach the allocation details' };
+  h.requests.push({ id: requestId, departmentId: 'department', status: admin.newState, auditLogs: [admin], ...complete });
+  assert.equal((await h.template('returned')).status, 409);
+  assert.equal((await h.correct({ ...complete, prId: requestId })).status, 409);
+  Object.assign(h.requests[0], { status: business.newState, auditLogs: [business, admin] });
+  const loaded = (await h.template('returned')).body.data as Row;
+  assert.deepEqual(loaded.adminFeedback, admin);
+  assert.deepEqual(loaded.returnFeedback, business);
+  for (const correctionId of [undefined, 'earlier']) {
+    assert.equal((await h.correct({ ...complete, prId: requestId, correctionId })).status, 409);
+    assert.equal(h.audits.length, 0);
+  }
+  assert.equal((await h.correct({ ...complete, prId: requestId, correctionId: business.id })).status, 200);
+  assert.equal(h.requests[0].id, requestId);
+  assert.equal(h.requests[0].status, PRStatus.Pending_Business_Approval);
 });
