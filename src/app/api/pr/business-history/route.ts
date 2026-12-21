@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
         auditLogs: {
           some: {
             actor: { role: Role.Business_Office },
-            previousState: { in: [PRStatus.Pending_Business_Approval, PRStatus.Returned_for_Correction] },
+            previousState: { in: [PRStatus.Pending_Business_Approval, PRStatus.Returned_for_Correction, PRStatus.Pending_Business_Revision] },
             newState: { in: BUSINESS_DECISIONS },
           },
         },
@@ -29,7 +29,6 @@ export async function GET(request: NextRequest) {
         id: true,
         justification: true,
         status: true,
-        isDirectPoBypass: true,
         adminProofFilePath: true,
         createdAt: true,
         itemsPayload: true,
@@ -56,8 +55,6 @@ export async function GET(request: NextRequest) {
             previousState: true,
             newState: true,
             remarks: true,
-            businessNecessityVerified: true,
-            businessBudgetAvailable: true,
             actor: { select: { email: true, role: true } },
           },
         },

@@ -6,6 +6,7 @@ import { authorizeRequest } from '@/shared/rbac';
 const ADMIN_DECISIONS = [
   PRStatus.Approved_Awaiting_PO,
   PRStatus.Returned_for_Correction,
+  PRStatus.Pending_Business_Revision,
   PRStatus.Declined,
 ];
 
@@ -29,7 +30,6 @@ export async function GET(request: NextRequest) {
         id: true,
         justification: true,
         status: true,
-        isDirectPoBypass: true,
         adminProofFilePath: true,
         createdAt: true,
         itemsPayload: true,
@@ -42,8 +42,6 @@ export async function GET(request: NextRequest) {
             previousState: true,
             newState: true,
             remarks: true,
-            businessNecessityVerified: true,
-            businessBudgetAvailable: true,
             actor: { select: { email: true, role: true } },
           },
         },

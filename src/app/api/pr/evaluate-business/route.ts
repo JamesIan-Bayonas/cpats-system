@@ -24,7 +24,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { prId, action, remarks, necessityVerified, budgetAvailable } = validation.data;
+    const { prId, action, remarks } = validation.data;
 
     const currentPR = await prisma.purchaseRequest.findUnique({
       where: { id: prId },
@@ -48,10 +48,10 @@ export async function POST(request: NextRequest) {
     let nextState: PRStatus;
     if (action === 'APPROVE') {
       nextState = PRStatus.Pending_Admin_Approval;
-    } else if (action === 'DECLINE') {
-      nextState = PRStatus.Declined;
-    } else {
+    } else if (action === 'RETURN_FOR_CORRECTION') {
       nextState = PRStatus.Returned_for_Correction;
+    } else {
+      return NextResponse.json({ success: false, error: 'Unsupported fiscal decision.' }, { status: 422 });
     }
 
     const transactionResult = await prisma.$transaction(async (tx) => {
@@ -67,8 +67,6 @@ export async function POST(request: NextRequest) {
           previousState: currentPR.status,
           newState: nextState,
           remarks: remarks,
-          businessNecessityVerified: necessityVerified ?? null,
-          businessBudgetAvailable: budgetAvailable ?? null,
         }
       });
 
@@ -91,10 +89,12 @@ export async function PATCH(request: NextRequest) {
     if (!auth.success) return auth.response;
     const validation = BusinessEvaluationSchema.safeParse(await request.json());
     if (!validation.success) return NextResponse.json({ success: false, errors: validation.error.format() }, { status: 422 });
-    const { prId, action, remarks, necessityVerified, budgetAvailable } = validation.data;
-    if (action !== 'APPROVE') {
-      return NextResponse.json({ success: false, error: 'Returned Admin requests can only be revised and sent back for approval.' }, { status: 400 });
+    const { prId, action, remarks, revisionId } = validation.data;
+    const forwarding = action === 'RETURN_FOR_CORRECTION';
+    if (forwarding && !revisionId) {
+      return NextResponse.json({ success: false, error: 'Select a current Admin revision to forward.' }, { status: 400 });
     }
+    const nextState = forwarding ? PRStatus.Returned_for_Correction : PRStatus.Pending_Admin_Approval;
 
     const result = await prisma.$transaction(async (tx) => {
       const record = await tx.purchaseRequest.findUnique({
@@ -105,31 +105,33 @@ export async function PATCH(request: NextRequest) {
           auditLogs: {
             orderBy: { createdAt: 'desc' },
             take: 1,
-            select: { previousState: true, newState: true, actor: { select: { role: true } } },
+            select: { id: true, previousState: true, newState: true, actor: { select: { role: true } } },
           },
         },
       });
       if (!record) return null;
       const latest = record.auditLogs[0];
-      if (record.status !== PRStatus.Returned_for_Correction ||
+      const newRevision = record.status === PRStatus.Pending_Business_Revision;
+      if ((!newRevision && record.status !== PRStatus.Returned_for_Correction) ||
+          (forwarding && !newRevision) ||
+          (newRevision && !revisionId) ||
+          (revisionId && latest?.id !== revisionId) ||
           latest?.actor.role !== Role.Admin_Office ||
           latest.previousState !== PRStatus.Pending_Admin_Approval ||
-          latest.newState !== PRStatus.Returned_for_Correction) throw new StaleAdminReturnError();
+          latest.newState !== record.status) throw new StaleAdminReturnError();
 
       const update = await tx.purchaseRequest.updateMany({
-        where: { id: prId, status: PRStatus.Returned_for_Correction, updatedAt: record.updatedAt },
-        data: { status: PRStatus.Pending_Admin_Approval },
+        where: { id: prId, status: record.status, updatedAt: record.updatedAt },
+        data: { status: nextState },
       });
       if (update.count !== 1) throw new StaleAdminReturnError();
       const auditLog = await tx.auditLog.create({
         data: {
           prId,
           actorId: auth.user.id,
-          previousState: PRStatus.Returned_for_Correction,
-          newState: PRStatus.Pending_Admin_Approval,
+          previousState: record.status,
+          newState: nextState,
           remarks,
-          businessNecessityVerified: necessityVerified ?? null,
-          businessBudgetAvailable: budgetAvailable ?? null,
         },
       });
       return { auditLogId: auditLog.id };
@@ -143,6 +145,6 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'This Admin return is no longer available for Business Office revision. Refresh the workspace.' }, { status: 409 });
     }
     console.error('BUSINESS REVISION FAILURE:', error);
-    return NextResponse.json({ success: false, error: 'Unable to resubmit the revised evaluation.' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Unable to save the revision decision.' }, { status: 500 });
   }
 }

@@ -51,7 +51,7 @@ export async function POST(request: NextRequest) {
       } else if (action === 'DECLINE') {
         newState = PRStatus.Declined;
       } else if (action === 'RETURN_FOR_CORRECTION') {
-        newState = PRStatus.Returned_for_Correction;
+        newState = PRStatus.Pending_Business_Revision;
       } else {
         throw new Error("INVALID_ACTION_FOR_ROLE");
       }

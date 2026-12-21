@@ -1,3 +1,4 @@
+import { blankReceivingForm, blankFormItem, receivingIssue } from '../src/shared/receiving-forms';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -16,18 +17,19 @@ import * as purchaseMethod from '../src/shared/purchase-method';
 const id = '11111111-1111-4111-8111-111111111111';
 type Reply = { status: number; body: { success: boolean; error?: string; errors?: unknown } };
 type Row = Record<string, unknown>;
+const mrId = '22222222-2222-4222-8222-222222222222';
 const routes = [
   { file: 'pr/evaluate-business', role: Role.Business_Office, status: PRStatus.Pending_Business_Approval, payload: { prId: id, action: 'APPROVE', remarks: 'Recorded evaluation' }, next: PRStatus.Pending_Admin_Approval },
   { file: 'pr/review', role: Role.Admin_Office, status: PRStatus.Pending_Admin_Approval, payload: { prId: id, action: 'APPROVE', remarks: 'Recorded approval' }, next: PRStatus.Approved_Awaiting_PO },
   { file: 'po/create', role: Role.Purchasing_Office, status: PRStatus.Approved_Awaiting_PO, payload: { purchaseRequestId: id, poNumber: 'PO-TEST-001', purchaseMethod: 'LOCAL_CASH' }, next: PRStatus.Awaiting_Check_Issuance },
   { file: 'po/release-check', role: Role.Business_Office, status: PRStatus.Awaiting_Check_Issuance, payload: { poId: id, paymentType: 'CREDIT_TERMS' }, next: PRStatus.Ready_for_Purchase },
-  { file: 'receiving/create', role: Role.Receiving_Custodian, status: PRStatus.Ready_for_Purchase, payload: { purchaseOrderId: id, condition: 'Good', invoiceFilePath: '/uploads/invoice.pdf', asssetImageFilePath: '/uploads/photo.jpg' }, next: PRStatus.Received_and_Closed },
+  { file: 'receiving/create', role: Role.Receiving_Custodian, status: PRStatus.Ready_for_Purchase, payload: { purchaseOrderId: id, rrRevisionId: id, mrRevisionId: 'NOT_REQUIRED' }, next: PRStatus.Received_and_Closed },
 ];
 
-function harness(route: typeof routes[number], failCode?: string, role: Role = route.role, method?: PurchaseMethod) {
-  class MockEvidenceError extends Error { readonly status = 403; }
+function harness(route: typeof routes[number], failCode?: string, role: Role = route.role, method?: PurchaseMethod, itemsPayload?: unknown) {
+  class MockEvidenceError extends Error { constructor(message: string, readonly status = 403) { super(message); } }
   const updatedAt = new Date('2026-10-13T01:00:00Z');
-  let record: Row = { id, departmentId: 'department', status: route.status, updatedAt, adminProofFilePath: null };
+  let record: Row = { id, itemsPayload, departmentId: 'department', status: route.status, updatedAt, adminProofFilePath: null };
   let order: Row = { id, purchaseRequestId: id, isCheckIssued: false, updatedAt, purchaseMethod: method ?? null, paymentType: method === 'SUPPLIER_CREDIT' ? 'CREDIT_TERMS' : 'CASH_CHECK' };
   const writes: Row[] = [], audits: Row[] = [], notifications: string[] = [];
   const update = async ({ where, data }: { where: Row; data: Row }, kind: 'request' | 'order') => {
@@ -39,6 +41,10 @@ function harness(route: typeof routes[number], failCode?: string, role: Role = r
     writes.push({ kind, data }); return kind === 'request' ? record : order;
   };
   const tx = {
+    receivingFormRevision: { findUnique: async ({ where }: { where: Row }) => ({
+      id: where.id, version: 1, payload: failCode === 'INCOMPLETE' ? blankReceivingForm() : { ...blankReceivingForm(), number: '1', date: '2026-12-13', items: [{ ...blankFormItem(), description: 'PC', unit: 'pcs', quantity: '1', receivedQuantity: '1', invoiceQuantity: '1' }] },
+      form: { purchaseOrderId: failCode === 'OTHER_PO' ? mrId : id, kind: where.id === mrId ? 'MR' : 'RR', version: failCode === 'STALE_COPY' ? 2 : 1 },
+    }) },
     purchaseRequest: { findUnique: async () => ({ ...record }), update: (query: { where: Row; data: Row }) => update(query, 'request') },
     purchaseOrder: { findUnique: async ({ where }: { where: Row }) => where.poNumber ? null : { ...order, purchaseRequest: { ...record } }, update: (query: { where: Row; data: Row }) => update(query, 'order'), create: async ({ data }: { data: Row }) => { assert.equal(record.status, route.next); writes.push({ kind: 'create-order', data }); return { id, ...data }; } },
     receivingReport: { create: async ({ data }: { data: Row }) => { assert.equal(record.status, PRStatus.Received_and_Closed); writes.push({ kind: 'create-receipt', data }); return { id, ...data }; } },
@@ -48,10 +54,11 @@ function harness(route: typeof routes[number], failCode?: string, role: Role = r
     crypto: { default: { randomUUID }, randomUUID },
     'next/server': { NextResponse: { json: (body: Reply['body'], init?: { status?: number }) => ({ body, status: init?.status ?? 200 }) } },
     '@prisma/client': { Role, PRStatus, PaymentType: { CASH_CHECK: 'CASH_CHECK', CREDIT_TERMS: 'CREDIT_TERMS' } },
-    '@/validation/business.schema': { BusinessEvaluationSchema }, '@/validation/review.schema': { ReviewPRSchema }, '@/validation/po.schema': { CreatePOSchema }, '@/validation/check.schema': { ReleaseCheckSchema }, '@/validation/receiving.schema': { CreateReceivingReportSchema },
+    '@/validation/business.schema': { BusinessEvaluationSchema }, '@/validation/review.schema': { ReviewPRSchema }, '@/validation/po.schema': { CreatePOSchema }, '@/validation/check.schema': { ReleaseCheckSchema }, '@/shared/receiving-forms': { receivingIssue },
+      '@/validation/receiving.schema': { CreateReceivingReportSchema },
     '@/shared/workflow-conflict': conflict,
     '@/shared/purchase-method': purchaseMethod,
-    '@/shared/evidence': { assertEvidenceReferences: async () => { if (failCode === 'EVIDENCE_DENIED') throw new MockEvidenceError('Attachment belongs to another account'); }, EvidenceError: MockEvidenceError },
+    '@/shared/evidence': { uploadReferenceName: () => 'rr.pdf', readEvidence: async () => ({ bytes: [1] }), assertEvidenceReferences: async () => { if (failCode === 'EVIDENCE_DENIED') throw new MockEvidenceError('Attachment belongs to another account'); }, EvidenceError: MockEvidenceError },
     '@/shared/rbac': { authorizeRequest: async (_: unknown, allowed: Role) => role === allowed ? { success: true, user: { id: 'actor', departmentId: 'department', role } } : { success: false, response: { status: 403, body: { success: false } } } },
     '@/shared/notifications': { dispatchNotificationForAuditLog: async (auditId: string) => { notifications.push(auditId); } },
     '@/shared/prisma': { prisma: { ...tx, $transaction: async (run: (client: typeof tx) => Promise<unknown>) => {
@@ -85,20 +92,29 @@ test('lost updates and deadlocks return actionable conflicts with no partial rec
 });
 
 test('return/decline decisions and cash/check clearance retain their existing destinations', async () => {
-  for (const route of routes.slice(0, 2)) for (const [action, next] of [['DECLINE', PRStatus.Declined], ['RETURN_FOR_CORRECTION', PRStatus.Returned_for_Correction]]) {
+  const admin = harness(routes[1]);
+  assert.equal((await admin.submit({ ...routes[1].payload, action: 'DECLINE' })).status, 200);
+  assert.equal(admin.state(), PRStatus.Declined);
+  for (const route of routes.slice(0, 2)) {
+    const action = 'RETURN_FOR_CORRECTION', next = route.role === Role.Admin_Office ? PRStatus.Pending_Business_Revision : PRStatus.Returned_for_Correction;
     const h = harness(route); assert.equal((await h.submit({ ...route.payload, action })).status, 200); assert.equal(h.state(), next);
   }
   const cash = harness(routes[3]); assert.equal((await cash.submit({ poId: id, paymentType: 'CASH_CHECK', checkNumber: 'CHECK-001' })).status, 200);
   assert.equal(cash.state(), PRStatus.Ready_for_Purchase);
 });
 
-test('damaged intake requires meaningful server-side remarks before any write, and preserves existing closure', async () => {
-  for (const remarks of [undefined, '', '    ', 'abcd', '  ab  ']) {
-    const h = harness(routes[4]); const response = await h.submit({ ...routes[4].payload, condition: 'Damaged', remarks });
-    assert.equal(response.status, 422); assert.equal(h.writes.length, 0); assert.equal(h.audits.length, 0);
+test('retired inspection fields cannot close a request even alongside valid saved revisions', async () => {
+  for (const fields of [
+    { condition: 'Damaged', remarks: 'Packaging cracked' }, { condition: 'Good' },
+    { invoiceFilePath: '/uploads/invoice.pdf' }, { asssetImageFilePath: '/uploads/photo.jpg' },
+    { quantityVerified: true }, { cameraViewportMapped: true },
+  ]) {
+    const h = harness(routes[4]);
+    assert.equal((await h.submit({ ...routes[4].payload, ...fields })).status, 422);
+    assert.equal(h.state(), PRStatus.Ready_for_Purchase);
+    assert.equal(h.writes.length, 0);
+    assert.equal(h.audits.length, 0);
   }
-  const h = harness(routes[4]); assert.equal((await h.submit({ ...routes[4].payload, condition: 'Damaged', remarks: 'Packaging cracked' })).status, 201);
-  assert.equal(h.state(), PRStatus.Received_and_Closed);
 });
 
 test('other roles cannot submit workflow actions', async () => {
@@ -143,6 +159,50 @@ test('Admin accepts managed upload references while unauthorized evidence never 
   const allowed = harness(routes[1]); assert.equal((await allowed.submit(payload)).status, 200);
   const rejected = harness(routes[1], 'EVIDENCE_DENIED'); assert.equal((await rejected.submit(payload)).status, 403);
   assert.equal(rejected.writes.length, 0); assert.equal(rejected.audits.length, 0);
-  const receiving = harness(routes[4], 'EVIDENCE_DENIED'); assert.equal((await receiving.submit()).status, 403);
-  assert.equal(receiving.writes.length, 0); assert.equal(receiving.audits.length, 0);
+
+});
+
+test('receiving requires saved revision references for the current PO and latest revision', async () => {
+  const route = routes[4];
+  for (const payload of [{ purchaseOrderId: id }, { purchaseOrderId: id, rrRevisionId: id }]) {
+    const h = harness(route);
+    assert.equal((await h.submit(payload)).status, 422);
+    assert.equal(h.writes.length, 0);
+  }
+  for (const code of ['OTHER_PO', 'INCOMPLETE']) {
+    const rejected = harness(route, code);
+    assert.equal((await rejected.submit()).status, code === 'OTHER_PO' ? 409 : 422);
+    assert.equal(rejected.writes.length, 0);
+  }
+  const stale = harness(route, 'STALE_COPY');
+  assert.equal((await stale.submit()).status, 409);
+  assert.equal(stale.writes.length, 0);
+  const wrongKind = harness(route);
+  assert.equal((await wrongKind.submit({ ...route.payload, mrRevisionId: id })).status, 409);
+  assert.equal(wrongKind.audits.length, 0);
+  const both = harness(route);
+  assert.equal((await both.submit({ ...route.payload, mrRevisionId: mrId })).status, 201);
+  assert.match(String(both.audits[0].remarks), /RR revision 1.*MR revision 1/);
+});
+
+test('partial deliveries and incomplete MR lines remain drafts', () => {
+  const item = { ...blankFormItem(), description: 'Laptop', unit: 'pcs', quantity: '2', invoiceQuantity: '2', receivedQuantity: '2' };
+  const form = { ...blankReceivingForm(), number: '123', date: '2026-12-13', items: [item] };
+  assert.equal(receivingIssue('RR', form), null);
+  for (const change of [{ receivedQuantity: '1' }, { invoiceQuantity: '' }, { quantity: '0' }, { unit: '' }]) {
+    assert.ok(receivingIssue('RR', { ...form, items: [item, { ...item, ...change }] }));
+  }
+  assert.ok(receivingIssue('MR', { ...form, items: [blankFormItem()] }));
+  assert.equal(receivingIssue('MR', { ...form, items: [{ ...item, invoiceQuantity: '', receivedQuantity: '' }] }), null);
+});
+
+test('cash check pricing preserves server-side details only on matching lines', async () => {
+  const details = { category: 'Other / Custom Item', customCategory: 'Lab', name: 'Lens', specs: 'Glass' };
+  const source = { itemName: 'Lab - Lens, Glass', quantity: 2, details };
+  const h = harness(routes[3], undefined, undefined, undefined, [source, source]);
+  const items = [{ ...source, unitPrice: 75, details: { name: 'Replacement' } },
+    { itemName: 'Unrelated', quantity: 1, unitPrice: 25 }];
+  assert.equal((await h.submit({ poId: id, paymentType: 'CASH_CHECK', checkNumber: 'CHECK-001', items })).status, 200);
+  const saved = (h.writes.find(row => row.kind === 'request')?.data as Row).itemsPayload;
+  assert.deepEqual(JSON.parse(JSON.stringify(saved)), [{ ...source, unitPrice: 75 }, items[1]]);
 });
