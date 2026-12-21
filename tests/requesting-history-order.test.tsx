@@ -18,6 +18,7 @@ test('declined, in-progress and received histories default to latest first and r
     assert.match(markup, /id="audit-start"[^>]+ring-2/); assert.match(markup, /id="audit-latest"/);
     assert.match(markup, /office@example.invalid/); assert.match(markup, /existing-badge/); assert.match(markup, /existing-dot/);
     assert.match(markup, /datetime="2026-10-08T08:00:00Z"/i);
+    assert.match(markup, /id="audit-start"[^>]*>(?:(?!<details).)*<details open=""/s);
     assert.doesNotMatch(markup, /<button|<form/);
   }
 });
@@ -33,6 +34,15 @@ test('order switching retains numbering, repeated states and supplied tie orderi
   assert.deepEqual(oldest.map(entry => entry.log.id), ['start', 'return', 'resubmit']);
   for (const entry of latest) assert.equal(oldest.find(other => other.log.id === entry.log.id)?.number, entry.number);
   assert.equal(JSON.stringify(logs), before);
+});
+
+test('only a linked event within this request offers a shortcut back', () => {
+  const timeline = (id: string) => renderToStaticMarkup(
+    <RequestAuditTimeline logs={[{ ...start, id: 'later' }, start]} highlightedLogId={id}
+      statusBadge={badge} linkedAction={<button>Current decision</button>} />
+  );
+  assert.equal(timeline('start').match(/Current decision/g)?.length, 1);
+  assert.doesNotMatch(timeline('foreign'), /Current decision|<details open/);
 });
 
 test('empty and single histories remain honest about missing stages', () => {

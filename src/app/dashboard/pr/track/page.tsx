@@ -1,14 +1,15 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useTransition } from 'react';
-import { ArrowLeft, Check, CheckCircle2, CircleAlert, CircleX, Clock3, ClipboardList, FilePlus2, X } from 'lucide-react';
-import { RequesterPageHeader, requesterPrimaryClass } from '@/components/requesting/RequesterUI';
-import { QueueFilters, useQueueFilters, WaitingTime } from '@/components/ui/QueueFilters';
-import { matchesQueueFilters } from '@/shared/queue-insights';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { ArrowLeft, ArrowRight, Banknote, Check, Copy, CreditCard, FileText, Package, Pencil, Shield, ShoppingCart, CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, CircleX, Clock3, ClipboardList, FilePlus2, X } from 'lucide-react';
+import { requesterPrimaryClass } from '@/components/requesting/RequesterUI';
+import { WaitingTime } from '@/components/ui/QueueFilters';
+import { matchesQueueFilters, submittedDay } from '@/shared/queue-insights';
 import Link from 'next/link';
 import { Role, PRStatus } from '@prisma/client';
 import { AuthUser } from '@/shared/session';
-import { deriveItemSummaryTitle } from '@/components/ui/WorkflowUI';
+import { describeItem, summarizeItems } from '@/shared/requisition-item-presentation';
+import { matchesRequest, orderRequests, requestReferences, requestSorts, type RequestSort } from './request-list';
 import { RequestAuditTimeline } from '@/components/requesting/RequestAuditTimeline';
 import styles from '@/components/requesting/request-track.module.css';
 
@@ -33,8 +34,8 @@ interface DepartmentPRNode {
   justification: string;
   itemsPayload?: unknown;
   adminProofFilePath?: string | null;
+  isDirectPoBypass?: boolean;
   status: PRStatus;
-  isDirectPoBypass: boolean;
   createdAt: string;
   updatedAt: string;
   department: {
@@ -46,47 +47,6 @@ interface DepartmentPRNode {
 
 // src/app/dashboard/pr/track/page.tsx
 
-function AlertTriangleIcon({ className = 'size-3.5' }: { className?: string }) {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
-      <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
-      <line x1="12" y1="9" x2="12" y2="13" />
-      <line x1="12" y1="17" x2="12.01" y2="17" />
-    </svg>
-  );
-}
-
-function HistoryIcon({ className = 'size-3.5' }: { className?: string }) {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
-      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-      <path d="M3 3v5h5" />
-      <path d="M12 7v5l4 2" />
-    </svg>
-  );
-}
-
-function FileTextIcon({ className = 'size-3.5' }: { className?: string }) {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-      <polyline points="14 2 14 8 20 8" />
-      <line x1="16" y1="13" x2="8" y2="13" />
-      <line x1="16" y1="17" x2="8" y2="17" />
-    </svg>
-  );
-}
-
-function SearchIcon({ className = 'size-4' }: { className?: string }) {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
-      <circle cx="11" cy="11" r="8" />
-      <line x1="21" y1="21" x2="16.65" y2="16.65" />
-    </svg>
-  );
-}
-
-// ─── Status Badge Mapper ───────────────────────────────────────────────────────
 function mapStatusToBadge(status: PRStatus): {
   label: string;
   badgeClass: string;
@@ -103,49 +63,56 @@ function mapStatusToBadge(status: PRStatus): {
       };
     case PRStatus.Pending_Business_Approval:
       return {
-        label: 'Pending Budget Check',
+        label: 'Waiting for budget check',
         badgeClass: 'bg-indigo-50 text-indigo-900 border-indigo-100',
         dotClass: 'bg-emerald-700',
         rowAccent: '',
       };
     case PRStatus.Pending_Admin_Approval:
       return {
-        label: 'Pending Executive Sign-off',
+        label: 'Waiting for executive sign-off',
         badgeClass: 'bg-indigo-50 text-indigo-900 border-indigo-100',
         dotClass: 'bg-emerald-700',
         rowAccent: '',
       };
     case PRStatus.Approved_Awaiting_PO:
       return {
-        label: 'Approved — Awaiting PO',
+        label: 'Waiting for purchase order',
         badgeClass: 'bg-emerald-50 text-emerald-900 border-emerald-200',
         dotClass: 'bg-emerald-700',
         rowAccent: '',
       };
     case PRStatus.Awaiting_Check_Issuance:
       return {
-        label: 'Financial Clearance Pending',
+        label: 'Waiting for financial clearance',
         badgeClass: 'bg-indigo-50 text-indigo-900 border-indigo-100',
         dotClass: 'bg-emerald-700',
         rowAccent: '',
       };
     case PRStatus.Ready_for_Purchase:
       return {
-        label: 'Ready for Purchase',
+        label: 'Ready to purchase',
         badgeClass: 'bg-indigo-50 text-indigo-900 border-indigo-100',
         dotClass: 'bg-emerald-700',
         rowAccent: '',
       };
     case PRStatus.Received_and_Closed:
       return {
-        label: 'Cargo Received & Closed',
+        label: 'Received & closed',
         badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
         dotClass: 'bg-emerald-600',
         rowAccent: '',
       };
+    case PRStatus.Pending_Business_Revision:
+      return {
+        label: 'Business revision in progress',
+        badgeClass: 'bg-sky-50 text-sky-900 border-sky-200',
+        dotClass: 'bg-sky-700',
+        rowAccent: '',
+      };
     case PRStatus.Returned_for_Correction:
       return {
-        label: 'Action Needed: Returned',
+        label: 'Returned for correction',
         badgeClass: 'bg-amber-50/50 text-amber-900 border-amber-200/70',
         dotClass: 'bg-amber-700',
         rowAccent: '',
@@ -180,15 +147,44 @@ const STAGE_ORDER: PRStatus[] = [
 
 const APPROVED_STATES: PRStatus[] = [PRStatus.Approved_Awaiting_PO, PRStatus.Awaiting_Check_Issuance, PRStatus.Ready_for_Purchase, PRStatus.Received_and_Closed];
 
-function matchesStatusFilter(status: PRStatus, filter: string) {
-  switch (filter) {
-    case 'ACTION_REQUIRED': return status === PRStatus.Returned_for_Correction;
-    case 'IN_PROGRESS': return status !== PRStatus.Received_and_Closed && status !== PRStatus.Declined && status !== PRStatus.Returned_for_Correction;
-    case 'APPROVED': return APPROVED_STATES.includes(status);
-    case 'DECLINED': return status === PRStatus.Declined;
-    case 'CLOSED': return status === PRStatus.Received_and_Closed;
-    default: return true;
-  }
+const REQUEST_TABS = [
+  { id: 'ALL', label: 'All requests' },
+  { id: 'ACTION_REQUIRED', label: 'Needs your action' },
+  { id: 'IN_PROGRESS', label: 'In progress' },
+  { id: 'APPROVED', label: 'Approved' },
+  { id: 'DECLINED', label: 'Declined' },
+  { id: 'CLOSED', label: 'Received & closed' },
+] as const;
+
+type RequestTab = typeof REQUEST_TABS[number]['id'];
+type FiledRange = 'any' | 'today' | 'week' | 'month' | 'custom';
+
+const REQUESTS_PER_PAGE = 10;
+const FILED_DATE_FORMAT = new Intl.DateTimeFormat('en-PH', {
+  timeZone: 'Asia/Manila', month: 'short', day: 'numeric', year: 'numeric',
+});
+
+const REQUEST_TAB_BY_STATUS: Record<PRStatus, Exclude<RequestTab, 'ALL'>> = {
+  [PRStatus.Draft]: 'IN_PROGRESS',
+  [PRStatus.Pending_Business_Approval]: 'IN_PROGRESS',
+  [PRStatus.Pending_Admin_Approval]: 'IN_PROGRESS',
+  [PRStatus.Pending_Business_Revision]: 'IN_PROGRESS',
+  [PRStatus.Returned_for_Correction]: 'ACTION_REQUIRED',
+  [PRStatus.Approved_Awaiting_PO]: 'APPROVED',
+  [PRStatus.Awaiting_Check_Issuance]: 'APPROVED',
+  [PRStatus.Ready_for_Purchase]: 'APPROVED',
+  [PRStatus.Declined]: 'DECLINED',
+  [PRStatus.Received_and_Closed]: 'CLOSED',
+};
+
+function filedBounds(range: FiledRange, start: string, end: string) {
+  if (range === 'custom') return { from: start, to: end };
+  if (range === 'any') return { from: '', to: '' };
+  const today = submittedDay(new Date().toISOString());
+  const firstDay = new Date(today + 'T00:00:00Z');
+  const daysBack = range === 'week' ? 6 : range === 'month' ? 29 : 0;
+  firstDay.setUTCDate(firstDay.getUTCDate() - daysBack);
+  return { from: firstDay.toISOString().slice(0, 10), to: today };
 }
 
 function StatusIcon({ status }: { status: PRStatus }) {
@@ -197,7 +193,7 @@ function StatusIcon({ status }: { status: PRStatus }) {
 }
 
 function getStageIndex(status: PRStatus): number {
-  const idx = STAGE_ORDER.indexOf(status);
+  const idx = STAGE_ORDER.indexOf(status === PRStatus.Pending_Business_Revision ? PRStatus.Pending_Business_Approval : status);
   return idx === -1 ? 0 : idx;
 }
 
@@ -248,75 +244,33 @@ function AccessDenied() {
 }
 
 // ─── Audit Timeline inside Modal ──────────────────────────────────────────────
-function AuditTimeline({ logs, highlightedLogId }: { logs: AuditLogNode[]; highlightedLogId?: string | null }) {
-  if (!logs || logs.length === 0) {
-    return (
-      <p className="text-sm text-slate-600 italic py-2">
-        No decision entries have been logged yet for this requisition.
-      </p>
-    );
-  }
-
+function StageProgressBar({ status }: { status: PRStatus }) {
+  const currentIdx = getStageIndex(status);
+  const stages = [
+    { label: 'Draft', Icon: Pencil },
+    { label: status === PRStatus.Pending_Business_Revision ? 'Business revision' : 'Business review', Icon: Banknote },
+    { label: 'Admin review', Icon: Shield },
+    { label: 'PO preparation', Icon: FileText },
+    { label: 'Financial clearance', Icon: CreditCard },
+    { label: 'Purchase', Icon: ShoppingCart },
+    { label: 'Received', Icon: Package },
+  ];
   return (
-    <ol className="relative space-y-3 border-l-2 border-slate-200 pl-4 sm:space-y-4">
-      {logs.map((log, idx) => {
-        const badgeInfo = mapStatusToBadge(log.newState);
+    <ol className={styles.progress} aria-label="Request progress">
+      {stages.map(({ label, Icon }, index) => {
+        const current = index === currentIdx;
+        const done = index < currentIdx || status === PRStatus.Received_and_Closed;
         return (
-          <li key={log.id ?? idx} id={log.id ? `audit-${log.id}` : undefined} className={`relative scroll-mt-36 ${log.id === highlightedLogId ? 'rounded-xl ring-2 ring-emerald-500 ring-offset-2' : ''}`}>
-            <span className="absolute -left-[21px] top-1 w-3 h-3 rounded-full border-2 border-white bg-[#047857] shadow-sm" />
-            <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
-              <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
-                <span
-                  className={`inline-flex max-w-full items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs font-medium leading-5 ${badgeInfo.badgeClass}`}
-                >
-                  <span className={`size-1.5 shrink-0 rounded-full ${badgeInfo.dotClass}`} />
-                  {badgeInfo.label}
-                </span>
-                <time className="font-mono text-[12px] tabular-nums text-slate-600">
-                  {new Date(log.createdAt).toLocaleString('en-PH', {
-                    month: 'short',
-                    day: 'numeric',
-                    year: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </time>
-              </div>
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-slate-500">
-                <span className="font-semibold text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
-                  {log.actor.role.replace(/_/g, ' ')}
-                </span>
-                <span className="text-slate-600">·</span>
-                <span className="min-w-0 break-all sm:break-normal">{log.actor.email}</span>
-              </div>
-              {log.remarks && log.remarks.trim().length > 0 && (
-                <p className="break-words rounded-lg border border-slate-100 bg-slate-50 p-3 text-sm leading-relaxed text-slate-700 [overflow-wrap:anywhere]">
-                  &ldquo;{log.remarks}&rdquo;
-                </p>
-              )}
-            </div>
+          <li key={label} aria-current={current ? 'step' : undefined} data-done={done}>
+            <span className={styles.progressIcon}><Icon className="size-5" aria-hidden="true" /></span>
+            <span className={styles.progressLabel}>
+              <strong>{label}</strong>
+              <span>{done ? 'Done' : current ? 'Current' : 'Upcoming'}</span>
+            </span>
           </li>
         );
       })}
     </ol>
-  );
-}
-
-// ─── Stage Progress Bar ────────────────────────────────────────────────────────
-function StageProgressBar({ status }: { status: PRStatus }) {
-  const paused = status === PRStatus.Declined || status === PRStatus.Returned_for_Correction;
-  const currentIdx = getStageIndex(status);
-  const stages = ['Draft', 'Business review', 'Admin review', 'PO preparation', 'Financial clearance', 'Purchase', 'Received'];
-  if (paused) {
-    return <div className={`flex items-start gap-2 rounded-lg border p-4 text-sm leading-6 ${status === PRStatus.Declined ? 'border-rose-200 bg-rose-50 text-rose-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}><CircleAlert className="mt-1 size-4 shrink-0" aria-hidden="true" /><p>{status === PRStatus.Returned_for_Correction ? 'This request needs your corrections before it can continue.' : 'This request was declined. You may use its details to prepare a new request.'}</p></div>;
-  }
-  return (
-    <div>
-      <p className="mb-4 text-sm font-medium text-slate-700">Current stage: <span className="font-semibold text-emerald-900">{stages[currentIdx]}</span></p>
-      <ol className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-7" aria-label="Request progress">
-        {stages.map((stage, idx) => <li key={stage} aria-current={idx === currentIdx ? 'step' : undefined} className={`flex min-w-0 items-start gap-2 rounded-lg border p-3 xl:flex-col ${idx === currentIdx ? 'border-emerald-600 bg-emerald-50' : 'border-slate-200 bg-white'}`}><span className={`grid size-6 shrink-0 place-items-center rounded-full text-sm font-semibold ${idx < currentIdx ? 'bg-emerald-800 text-white' : idx === currentIdx ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-100 text-slate-600'}`}>{idx < currentIdx ? <Check className="size-3.5" aria-hidden="true" /> : idx + 1}</span><span className="min-w-0"><span className="block text-sm font-medium leading-5 text-slate-800">{stage}</span><span className="block text-sm leading-5 text-slate-600">{idx < currentIdx ? 'Completed' : idx === currentIdx ? 'Current' : 'Upcoming'}</span></span></li>)}
-      </ol>
-    </div>
   );
 }
 
@@ -327,14 +281,35 @@ function RequestItemDetails({ payload }: { payload: unknown }) {
   }
   const items = Array.isArray(entries) ? entries.filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object') : [];
   return (
-    <section aria-labelledby="request-items-title" className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-      <h2 id="request-items-title" className="text-base font-semibold text-slate-950">Requested items</h2>
-      {items.length === 0 ? <p className="mt-3 text-sm text-slate-600">An itemized list is not available for this record.</p> : <ol className="mt-4 divide-y divide-slate-200">{items.map((item, index) => {
-        const name = typeof item.itemName === 'string' ? item.itemName : typeof item.name === 'string' ? item.name : 'Requested item';
-        const quantity = item.quantity ?? item.qty;
-        const specification = typeof item.specifications === 'string' ? item.specifications : typeof item.specs === 'string' ? item.specs : null;
-        return <li key={index} className="flex min-w-0 flex-col gap-2 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between"><div className="min-w-0"><p className="text-sm text-slate-600">Item {index + 1}</p><p className="mt-1 whitespace-pre-wrap break-words text-sm font-medium leading-6 text-slate-900 [overflow-wrap:anywhere]">{name}</p>{specification && <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-600 [overflow-wrap:anywhere]">{specification}</p>}</div><p className="shrink-0 text-sm text-slate-700">Quantity: <span className="font-semibold tabular-nums">{typeof quantity === 'number' || typeof quantity === 'string' ? String(quantity) : 'Not recorded'}</span></p></li>;
-      })}</ol>}
+    <section aria-labelledby="requested-items-title" className={styles.items}>
+      <h2 id="requested-items-title">Requested items</h2>
+      {items.length === 0 ? (
+        <p className="text-sm text-slate-600">An itemized list is not available for this record.</p>
+      ) : (
+        <ol className="divide-y divide-slate-200">
+          {items.map((item, index) => {
+            const name = typeof item.itemName === 'string' ? item.itemName
+              : typeof item.name === 'string' ? item.name : 'Requested item';
+            const quantity = item.quantity ?? item.qty;
+            const { category, savedName, structured, shortName, specifications } = describeItem(name, item.details);
+            const specification = structured ? specifications : typeof item.specifications === 'string' ? item.specifications
+              : typeof item.specs === 'string' ? item.specs : undefined;
+            const description = structured ? shortName : category && savedName.startsWith(category)
+              ? savedName.slice(category.length).replace(/^\s+[-—]\s+/, '') || savedName
+              : savedName;
+            return (
+              <li key={index}>
+                <div className={styles.itemHeading}>
+                  <h3>{index + 1}. {description}</h3>
+                  <span>Quantity {typeof quantity === 'number' || typeof quantity === 'string' ? quantity : 'not recorded'}</span>
+                </div>
+                {(category || typeof item.category === 'string') && <p className="text-xs text-slate-600">{category ?? String(item.category)}</p>}
+                {specification && specification !== description && <p className="whitespace-pre-wrap">{specification}</p>}
+              </li>
+            );
+          })}
+        </ol>
+      )}
     </section>
   );
 }
@@ -345,337 +320,247 @@ function InspectionPanel({
   node,
   onBack,
   highlightedLogId,
+  missingEvent,
 }: {
   node: DepartmentPRNode;
   onBack: () => void;
   highlightedLogId?: string | null;
+  missingEvent: boolean;
 }) {
   const badge = mapStatusToBadge(node.status);
   const isReturned = node.status === PRStatus.Returned_for_Correction;
   const isDeclined = node.status === PRStatus.Declined;
-  const itemTitle = deriveItemSummaryTitle(node.itemsPayload, node.justification);
+  const itemTitle = summarizeItems(node.itemsPayload).title;
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
 
-  const feedbackLog = node.auditLogs?.find(
-    (log) =>
-      log.newState === node.status
-  );
+  async function copyReference() {
+    try {
+      await navigator.clipboard.writeText(node.id);
+      setCopyState('copied');
+    } catch {
+      setCopyState('failed');
+    }
+  }
+
+  // The queue is newest first. An older notification must never replace the current decision.
+  const feedbackLog = node.auditLogs?.find(log => log.newState === node.status);
+  const adminFeedback = feedbackLog?.previousState === PRStatus.Pending_Business_Revision && isReturned
+    ? node.auditLogs?.find(log => log.newState === PRStatus.Pending_Business_Revision && log.actor.role === Role.Admin_Office)
+    : undefined;
+  const paused = isReturned || isDeclined;
+
+  const [storageError, setStorageError] = useState(false);
+
+  function rememberSource(event: React.MouseEvent<HTMLAnchorElement>) {
+    try {
+      sessionStorage.setItem('cpats:request-template-navigation', (isReturned ? 'return:' : 'decline:') + node.id);
+    } catch {
+      event.preventDefault();
+      setStorageError(true);
+    }
+  }
+
+  function jumpToRequest() {
+    const target = document.getElementById(paused ? 'request-decision' : 'inspection-title');
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'start' });
+  }
 
   return (
-      <section
-        aria-labelledby="inspection-title"
-        aria-describedby="inspection-description"
-        className={`w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm ${styles.inspection}`}
-      >
-        
-        {/* ─── Modal Header ─── */}
-        <div className={`shrink-0 border-b border-slate-200 bg-white ${styles.inspectionHead}`}>
-          <div className="flex items-start justify-between gap-3">
-            <div className="space-y-1 min-w-0">
-              <button
-                type="button"
-                onClick={onBack}
-                className="mb-3 inline-flex min-h-11 items-center gap-2 rounded-lg px-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
-              >
-                <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
-                <span className={styles.backLabel}>Back to requests</span>
-              </button>
-              <h1
-                id="inspection-title"
-                className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-950 leading-snug"
-              >
-                Request details
-              </h1>
-              <p title={node.id} className="break-all text-xs font-mono leading-5 text-slate-600">
-                {node.id}
-              </p>
-              <p id="inspection-description" className="sr-only">
-                Procurement stage and official decision history for this requisition.
-              </p>
-            </div>
+    <section aria-labelledby="inspection-title" className={styles.inspection}>
+      <div className={styles.inspectionHead}>
+        <button type="button" onClick={onBack} className={trackingRecordActionClass} data-inspection-back>
+          <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
+          Back to requests
+        </button>
+        <h1 id="inspection-title" tabIndex={-1}>{itemTitle}</h1>
+        <span data-request-status="true" className={'inline-flex max-w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold ' + badge.badgeClass}>
+          <StatusIcon status={node.status} />
+          {badge.label}
+        </span>
+      </div>
+
+      {missingEvent && <p role="status" className={styles.eventNotice}>The linked history entry is unavailable. Showing the current request.</p>}
+
+      {node.status === PRStatus.Pending_Business_Revision && <p role="status" className={styles.eventNotice}>
+        Business Office is reviewing Admin feedback. No correction is needed from you yet.
+      </p>}
+      {paused ? (
+        <section id="request-decision" aria-labelledby="decision-title" tabIndex={-1}
+          className={styles.decision} data-declined={isDeclined}>
+          <div>
+            <h2 id="decision-title">{isReturned ? 'Changes requested' : 'Decline notice'}</h2>
+            {adminFeedback && <>
+              <h3>Original Admin Office feedback</h3>
+              <time dateTime={adminFeedback.createdAt}>{new Date(adminFeedback.createdAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })}</time>
+              <p className={styles.feedback}>{adminFeedback.remarks?.replace(/^Admin Execution Node .*?Reason: /, '')}</p>
+              <h3>Business Office instructions</h3>
+            </>}
+            {feedbackLog && <p className={styles.issuer}>
+              <strong>{feedbackLog.actor.role.replace(/_/g, ' ')}</strong>
+              <time dateTime={feedbackLog.createdAt}>{new Date(feedbackLog.createdAt).toLocaleString('en-PH', {
+                timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short',
+              })}</time>
+            </p>}
+            <p className={styles.feedback}>{feedbackLog?.remarks?.trim() ? feedbackLog.remarks : 'No specific decision note was provided.'}</p>
           </div>
-        </div>
-
-        {/* ─── Detail Body ─── */}
-        <div className={`space-y-6 ${styles.inspectionBody}`}>
-
-          {/* Evaluator Feedback Alert (Returned / Declined) */}
-          {(isReturned || isDeclined) && (
-            <div
-              className={`rounded-xl border p-4 space-y-3 ${
-                isReturned
-                  ? 'bg-amber-50/40 border-amber-200'
-                  : 'bg-rose-50/40 border-rose-200'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span
-                  className={`text-sm font-semibold tracking-normal flex items-center gap-1.5 ${
-                    isReturned ? 'text-amber-900' : 'text-rose-900'
-                  }`}
-                >
-                  <CircleAlert className="size-4 shrink-0" aria-hidden="true" />{isReturned ? 'Changes requested' : 'Request declined'}
-                </span>
-                <span className="text-[12px] font-semibold bg-white px-2 py-0.5 rounded-md border border-slate-200 text-slate-600 tracking-normal">
-                  Evaluator Feedback
-                </span>
-              </div>
-
-              {feedbackLog ? (
-                <div className="space-y-2">
-                  <div className="bg-white rounded-lg border border-slate-200 p-3">
-                    <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                      &ldquo;{feedbackLog.remarks || 'No specific note was provided by the evaluator.'}&rdquo;
-                    </p>
-                  </div>
-                  <div className="flex flex-col sm:flex-row sm:justify-between text-[12px] text-slate-500 gap-0.5">
-                    <span>
-                      Issued by:{' '}
-                      <strong className="text-slate-700">
-                        {feedbackLog.actor.role.replace(/_/g, ' ')}
-                      </strong>
-                    </span>
-                    <span className="font-mono">
-                      {new Date(feedbackLog.createdAt).toLocaleString('en-PH', {
-                        month: 'short',
-                        day: 'numeric',
-                        year: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-sm italic text-slate-500">
-                  No specific evaluation remarks have been logged.
-                </p>
-              )}
-
-              {isReturned && (
-                <Link
-                  href={`/dashboard/pr/new?returnId=${encodeURIComponent(node.id)}`}
-                  onClick={() => sessionStorage.setItem('cpats:request-template-navigation', `return:${node.id}`)}
-                  className={`${requesterPrimaryClass} w-full sm:w-auto`}
-                >
-                  <FileTextIcon className="size-4 shrink-0" />
-                  Modify returned request
-                </Link>
-              )}
-
-              {isDeclined && (
-                <Link
-                  href={`/dashboard/pr/new?declineId=${encodeURIComponent(node.id)}`}
-                  onClick={() => sessionStorage.setItem('cpats:request-template-navigation', `decline:${node.id}`)}
-                  className={`${requesterPrimaryClass} w-full sm:w-auto`}
-                >
-                  <FileTextIcon className="size-4 shrink-0" />
-                  Start new request using these details
-                </Link>
-              )}
-            </div>
-          )}
-
-          {/* Requisition Scope Summary */}
-          <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
-            <div className="flex flex-col items-start gap-3 border-b border-slate-200 pb-3 sm:flex-row sm:justify-between">
-              <h2 className="text-base font-semibold text-slate-950 leading-6 flex-1 min-w-0 break-words [overflow-wrap:anywhere]">
-                {itemTitle}
-              </h2>
-              <span
-                className={`inline-flex max-w-full items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs font-medium leading-5 ${badge.badgeClass}`} data-request-status="true"
-              >
-                <StatusIcon status={node.status} />
-                {badge.label}
-              </span>
-            </div>
-
-            <div className="space-y-1">
-              <span className="text-[12px] font-semibold text-emerald-900 tracking-normal block">
-                Reason for the request
-              </span>
-              <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                &ldquo;{node.justification}&rdquo;
-              </p>
-            </div>
-
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 text-[12px]">
-              <div className="flex items-center gap-1.5">
-                <span className="text-emerald-900 font-medium">Filed:</span>
-                <span className="font-mono font-semibold text-[#064E3B]">
-                  {new Date(node.createdAt).toLocaleDateString('en-PH', {
-                    weekday: 'short',
-                    month: 'long',
-                    day: 'numeric',
-                    year: 'numeric',
-                  })}
-                </span>
-              </div>
-              {node.isDirectPoBypass && (
-                <span className="font-semibold text-[#064E3B] bg-emerald-100 px-2 py-0.5 rounded-md border border-emerald-300 text-[12px] tracking-normal w-fit">
-                  Approval letter on file
-                </span>
-              )}
-            </div>
+          <div className={styles.nextStep}>
+            <p>{isReturned
+              ? 'Correct this request and resubmit it to the Business Office.'
+              : 'This decision is final. You can reuse the details in a separate request.'}</p>
+            {storageError && <p role="alert">Allow session storage in your browser and try again to open the prefilled form.</p>}
+            {isReturned ? (
+              <Link href={`/dashboard/pr/new?returnId=${encodeURIComponent(node.id)}`} onClick={rememberSource} className={requesterPrimaryClass}>
+                <Pencil size={16} aria-hidden="true" /> Modify returned request
+              </Link>
+            ) : (
+              <Link href={`/dashboard/pr/new?declineId=${encodeURIComponent(node.id)}`} onClick={rememberSource} className={requesterPrimaryClass}>
+                <FilePlus2 size={16} aria-hidden="true" /> Start new request using these details
+              </Link>
+            )}
           </div>
+        </section>
+      ) : <StageProgressBar status={node.status} />}
 
+      <div className={styles.inspectionBody}>
+        <div className={styles.inspectionCard}>
+          <div className={styles.requestMeta}>
+            <h2>Request details</h2>
+            <span>Filed <time dateTime={node.createdAt}>{FILED_DATE_FORMAT.format(new Date(node.createdAt))}</time></span>
+          </div>
+          <section aria-labelledby="request-reason-title">
+            <h2 id="request-reason-title" className="font-semibold text-slate-950">Reason for the request</h2>
+            <p className="mt-1 whitespace-pre-wrap">{node.justification}</p>
+          </section>
           <RequestItemDetails payload={node.itemsPayload} />
-          {node.adminProofFilePath && <div className="rounded-xl border border-slate-200 p-4"><h3 className="text-base font-semibold text-slate-900">Approval document</h3><a href={node.adminProofFilePath} target="_blank" rel="noreferrer" className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-emerald-800 underline underline-offset-4">View attached document<span className="sr-only"> (opens in a new tab)</span></a></div>}
-
-          {/* Procurement Stage Progress */}
-          <div className="space-y-2">
-            <h2 className="text-base font-semibold text-slate-950">
-              Request progress
-            </h2>
-            <StageProgressBar status={node.status} />
-          </div>
-
-          {/* Official Audit Timeline */}
-          <div className="space-y-3">
-            <h2 className="text-base font-semibold text-slate-950">
-              Decision and progress history
-            </h2>
-            {node.status === PRStatus.Returned_for_Correction
-              ? <AuditTimeline logs={node.auditLogs || []} highlightedLogId={highlightedLogId} />
-              : <RequestAuditTimeline logs={node.auditLogs || []} highlightedLogId={highlightedLogId} statusBadge={mapStatusToBadge} />}
+          {node.isDirectPoBypass && <p className={styles.eventNotice}>Fast-track request</p>}
+          {node.adminProofFilePath && (
+            <section className="border-t border-slate-200 pt-3">
+              <h2 className="font-semibold">Approval document</h2>
+              <a href={node.adminProofFilePath} target="_blank" rel="noreferrer" className="inline-flex items-center font-semibold text-emerald-800 underline underline-offset-4">
+                View attached document<span className="sr-only"> (opens in a new tab)</span>
+              </a>
+            </section>
+          )}
+          <div className={styles.reference}>
+            <div><h2>Request reference</h2><code>{node.id}</code></div>
+            <button type="button" onClick={copyReference} className={trackingRecordActionClass}>
+              <Copy className="size-4 shrink-0" aria-hidden="true" /> Copy request reference
+            </button>
+            <p role="status">{copyState === 'copied' ? 'Reference copied.' : copyState === 'failed' ? 'Select and copy the reference above.' : ''}</p>
           </div>
         </div>
 
-        {/* ─── Modal Footer ─── */}
-        <div className={`shrink-0 border-t border-slate-200 bg-white ${styles.inspectionFoot}`}>
-          <button
-            type="button"
-            onClick={onBack}
-            className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#064E3B] text-sm font-semibold text-white transition hover:bg-[#047857] active:scale-[0.99]"
-          >
-            <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
-            Back to requests
-          </button>
-        </div>
-      </section>
+        <section aria-labelledby="request-history-title" className={styles.inspectionCard}>
+          <h2 id="request-history-title" className="font-semibold text-slate-950">History</h2>
+          <RequestAuditTimeline logs={node.auditLogs || []} highlightedLogId={highlightedLogId} statusBadge={mapStatusToBadge}
+            linkedAction={<button type="button" className={styles.eventJump} onClick={jumpToRequest}>
+              {paused ? 'Go to current decision' : 'Go to request details'}
+            </button>} />
+        </section>
+      </div>
+    </section>
   );
 }
 
 // ─── Mobile Requisition Status Card ───────────────────────────────────────────
-function MobileRequisitionCard({
-  req,
-  onInspect,
-}: {
-  req: DepartmentPRNode;
-  onInspect: (req: DepartmentPRNode) => void;
+type InspectRequest = (request: DepartmentPRNode, trigger: HTMLButtonElement) => void;
+
+function RequestListItem({ item, reference, mobile = false }: {
+  item: ReturnType<typeof summarizeItems>;
+  reference: string;
+  mobile?: boolean;
 }) {
-  const badge = mapStatusToBadge(req.status);
-  const itemTitle = deriveItemSummaryTitle(req.itemsPayload, req.justification);
-  const isReturned = req.status === PRStatus.Returned_for_Correction;
-  const isDeclined = req.status === PRStatus.Declined;
-
-
+  const Title = mobile ? 'h2' : 'p';
   return (
-    <article
-      data-action-needed={isReturned}
-      className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs"
-    >
-      <div className="p-4 space-y-3">
-        {/* Card Header */}
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <span
-            className={`inline-flex max-w-full items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium leading-5 border ${badge.badgeClass}`} data-request-status="true"
-          >
-            <StatusIcon status={req.status} />
-            {badge.label}
-          </span>
-          <time className="text-[12px] font-medium text-slate-600 shrink-0">
-            {new Date(req.createdAt).toLocaleDateString('en-PH', {
-              month: 'short',
-              day: 'numeric',
-              year: 'numeric',
-            })}
-          </time>
-        </div>
-
-        <WaitingTime record={req} />
-        {/* Item Summary */}
-        <div className="space-y-1">
-          <h2 className="text-sm font-semibold text-slate-900 leading-snug break-words [overflow-wrap:anywhere]">
-            {itemTitle}
-          </h2>
-          <p className="text-sm text-slate-600 line-clamp-2 leading-6 break-words [overflow-wrap:anywhere]">
-            &ldquo;{req.justification}&rdquo;
-          </p>
-        </div>
-
-        {/* Return reason preview */}
-        {isReturned && req.auditLogs && req.auditLogs.length > 0 && (() => {
-          const log = req.auditLogs.find((l) => l.newState === PRStatus.Returned_for_Correction && l.remarks);
-          return log ? (
-            <div className="bg-amber-50/40 border border-amber-200 rounded-lg px-3 py-2 text-sm text-amber-900 line-clamp-2 break-words [overflow-wrap:anywhere]">
-              &ldquo;{log.remarks}&rdquo;
-            </div>
-          ) : null;
-        })()}
-
-        {/* Meta Row */}
-        <div className="flex items-center justify-between text-[12px] text-slate-600 pt-0.5">
-          <code className="bg-slate-50 px-2 py-0.5 rounded border border-slate-200 text-slate-600 font-mono font-semibold">
-            {req.id.substring(0, 13)}…
-          </code>
-          {req.isDirectPoBypass && (
-            <span className="font-semibold text-[#064E3B] bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 text-[12px] tracking-normal">
-              Pre-Approved
-            </span>
-          )}
-        </div>
-
-        {/* CTA Button */}
-        <button
-          type="button"
-          onClick={() => onInspect(req)}
-          className={`${trackingRecordActionClass} w-full`}
-        >
-          {isReturned ? (
-            <>
-              <AlertTriangleIcon className="size-4 shrink-0" />
-              <span>View requested changes</span>
-            </>
-          ) : isDeclined ? (
-            <>
-              <FileTextIcon className="size-4 shrink-0" />
-              <span>View decline notice</span>
-            </>
-          ) : (
-            <>
-              <HistoryIcon className="size-4 shrink-0" />
-              <span>View request details</span>
-            </>
-          )}
-        </button>
-      </div>
-    </article>
-  );
-}
-
-// ─── Summary Statistics Bar ───────────────────────────────────────────────────
-function SummaryStatsBar({ requests, active, onFilter }: { requests: DepartmentPRNode[]; active: string; onFilter: (filter: string) => void }) {
-  const summaries = [
-    { id: 'ALL', label: 'Total requests', hint: 'Your department' },
-    { id: 'ACTION_REQUIRED', label: 'Action needed', hint: 'Returned for correction' },
-    { id: 'IN_PROGRESS', label: 'In progress', hint: 'Review & purchasing' },
-    { id: 'APPROVED', label: 'Approved', hint: 'Includes later stages' },
-    { id: 'DECLINED', label: 'Declined', hint: 'View office feedback' },
-    { id: 'CLOSED', label: 'Received & closed', hint: 'Completed requests' },
-  ];
-  return (
-    <div role="group" aria-label="Request status filters" className={styles.stats}>
-      {summaries.map(({ id, label, hint }) => <button key={id} type="button" className={styles.stat} title={hint} aria-pressed={active === id} onClick={() => onFilter(id)}>
-        <span>{label}</span>
-        <span className={styles.statValue}>{requests.filter(request => matchesStatusFilter(request.status, id)).length}</span>
-      </button>)}
+    <div className={styles.itemIdentity}>
+      <Title title={item.savedName}>{item.title}</Title>
+      <p><span>{reference}</span>{item.category && ' · ' + item.category}</p>
     </div>
   );
 }
 
-// ─── Dynamic Empty State ──────────────────────────────────────────────────────
+function RequestDetailsButton({ request, title, onInspect }: {
+  request: DepartmentPRNode;
+  title: string;
+  onInspect: InspectRequest;
+}) {
+  const action = request.status === PRStatus.Returned_for_Correction ? 'View requested changes'
+    : request.status === PRStatus.Declined ? 'View decline notice' : 'View details';
+
+  return (
+    <button
+      type="button"
+      data-request-id={request.id}
+      onClick={event => onInspect(request, event.currentTarget)}
+      aria-label={action + ' for ' + title + ', reference ' + request.id}
+      className={styles.inspectButton}
+    >
+      {action}<ArrowRight className="size-4 shrink-0" aria-hidden="true" />
+    </button>
+  );
+}
+
+function RequestStage({ status }: { status: PRStatus }) {
+  const badge = mapStatusToBadge(status);
+  return (
+    <span className={'inline-flex max-w-full items-center gap-2 rounded-md border px-2 py-1 text-xs font-medium leading-5 ' + badge.badgeClass}
+      data-request-status="true">
+      <StatusIcon status={status} />
+      {badge.label}
+    </span>
+  );
+}
+
+function MobileRequisitionCard({ req, reference, onInspect }: {
+  req: DepartmentPRNode;
+  reference: string;
+  onInspect: InspectRequest;
+}) {
+  const item = summarizeItems(req.itemsPayload);
+  const isReturned = req.status === PRStatus.Returned_for_Correction;
+  const feedback = isReturned && req.auditLogs?.find(log => log.newState === req.status && log.remarks);
+  return (
+    <article data-action-needed={isReturned} className={styles.requestCard}>
+      <RequestListItem item={item} reference={reference} mobile />
+      <RequestStage status={req.status} />
+      <div className={styles.cardDates}>
+        <span>Updated <time dateTime={req.updatedAt}>{FILED_DATE_FORMAT.format(new Date(req.updatedAt))}</time></span>
+        <span>Filed <time dateTime={req.createdAt}>{FILED_DATE_FORMAT.format(new Date(req.createdAt))}</time></span>
+      </div>
+      <div className={styles.cardAge}><WaitingTime record={req} /></div>
+      {feedback && <p className={styles.returnNote}>
+        <strong>{feedback.actor.role.replace(/_/g, ' ')}</strong> · {feedback.remarks}
+      </p>}
+      <RequestDetailsButton request={req} title={item.title} onInspect={onInspect} />
+    </article>
+  );
+}
+
+function SummaryStatsBar({ counts, active, onFilter }: {
+  counts: Record<RequestTab, number>;
+  active: RequestTab;
+  onFilter: (filter: RequestTab) => void;
+}) {
+  return (
+    <div role="group" aria-labelledby="request-status-heading" className={styles.stats}>
+      <p id="request-status-heading" className="sr-only">Choose which requests to show</p>
+      {REQUEST_TABS.map(({ id, label }) => (
+        <button key={id} id={'request-tab-' + id} type="button" className={styles.stat}
+          aria-pressed={active === id} onClick={() => onFilter(id)}>
+          <span className={styles.statLabel}>
+            <Check className={`size-3.5 shrink-0 ${styles.statCheck}`} aria-hidden="true" />
+            {label}
+          </span>
+          <span className="tabular-nums">({counts[id]})</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 interface EmptyStateProps {
-  statusFilter: string;
+  statusFilter: RequestTab;
   searchQuery: string;
   totalCount: number;
   onReset: () => void;
@@ -699,9 +584,9 @@ function RequisitionEmptyState({
       case 'DECLINED':
         return 'There are no declined requisitions to review.';
       case 'IN_PROGRESS':
-        return 'There are currently no requisitions undergoing review or purchasing.';
+        return 'There are no drafts or requests awaiting office review.';
       case 'APPROVED':
-        return 'No requests have reached approval or a later stage yet.';
+        return 'There are no approved requests awaiting purchasing or receiving.';
       case 'CLOSED':
         return 'No requisitions have been marked as completed and closed yet.';
       default:
@@ -747,126 +632,201 @@ function RequisitionEmptyState({
 
 // ─── Main Page Component ───────────────────────────────────────────────────────
 export default function RequestTrackingPage() {
-  const [isPending, startTransition] = useTransition();
+  const [attempt, setAttempt] = useState(0);
+  const [sort, setSort] = useState<RequestSort>('updated');
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [missingLink, setMissingLink] = useState(false);
 
   const [activeUser, setActiveUser] = useState<AuthUser | null>(null);
-  const [userLoading, setUserLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(true);
 
   const [requests, setRequests] = useState<DepartmentPRNode[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [queueFilters, setQueueFilters] = useQueueFilters();
-  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<RequestTab>('ALL');
+  const [waitingFor, setWaitingFor] = useState<PRStatus | ''>('');
+  const [filedRange, setFiledRange] = useState<FiledRange>('any');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [page, setPage] = useState(1);
+  const resultsHeadingRef = useRef<HTMLHeadingElement>(null);
   const [systemError, setSystemError] = useState<string | null>(null);
   const [submissionConfirmation, setSubmissionConfirmation] = useState<{ id: string; corrected: boolean } | null>(null);
   const [activeInspectionNode, setActiveInspectionNode] = useState<DepartmentPRNode | null>(null);
+  const [missingEvent, setMissingEvent] = useState(false);
   const [highlightedLogId, setHighlightedLogId] = useState<string | null>(null);
   const recordsAreaRef = useRef<HTMLElement>(null);
-  const listScrollPositionRef = useRef(0);
-  const inspectionTriggerRef = useRef<HTMLElement | null>(null);
+  const referenceFor = useMemo(() => requestReferences(requests), [requests]);
+  const origin = useRef<{ top: number; trigger: HTMLButtonElement } | null>(null);
+  const restoreList = useRef(false);
+  const confirmationRef = useRef<HTMLButtonElement>(null);
 
-  const openInspection = (request: DepartmentPRNode) => {
+  const openInspection: InspectRequest = (request, trigger) => {
+    origin.current = { top: window.scrollY, trigger };
     setHighlightedLogId(null);
-    listScrollPositionRef.current = window.scrollY;
-    inspectionTriggerRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setActiveInspectionNode(request);
-    window.requestAnimationFrame(() => {
-      recordsAreaRef.current?.scrollIntoView({ behavior: 'auto', block: 'start' });
-    });
   };
 
   const closeInspection = () => {
-    const previousScrollPosition = listScrollPositionRef.current;
-    const previousTrigger = inspectionTriggerRef.current;
+    restoreList.current = true;
+    setMissingEvent(false);
     setActiveInspectionNode(null);
     setHighlightedLogId(null);
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        window.scrollTo({ top: previousScrollPosition, left: 0, behavior: 'auto' });
-        previousTrigger?.focus({ preventScroll: true });
-      });
-    });
   };
 
+  // The list stays mounted. A resize can switch its visible trigger between card and row.
+  useLayoutEffect(() => {
+    if (activeInspectionNode || !restoreList.current) return;
+    restoreList.current = false;
+    const previous = origin.current;
+    origin.current = null;
+    const id = previous?.trigger.dataset.requestId;
+    const trigger = id
+      ? Array.from(recordsAreaRef.current?.querySelectorAll<HTMLButtonElement>('[data-request-id]') ?? [])
+          .find(button => button.dataset.requestId === id && button.offsetHeight)
+      : previous ? confirmationRef.current : null;
+    const target = trigger ?? resultsHeadingRef.current;
+    window.scrollTo({ top: previous?.top ?? 0, behavior: 'instant' });
+    target?.focus({ preventScroll: true });
+    if (target && previous) {
+      const bounds = target.getBoundingClientRect();
+      const header = document.querySelector('header.sticky')?.getBoundingClientRect().bottom ?? 0;
+      if (bounds.top < header || bounds.bottom > window.innerHeight) target.scrollIntoView({ block: 'center' });
+    }
+  }, [activeInspectionNode]);
+
   useEffect(() => {
-    const fetchDepartmentRequests = (role: Role, departmentId: string) => {
-      startTransition(async () => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function load() {
+      try {
+        const session = await fetch('/api/auth/me', { signal, cache: 'no-store' });
+        if (session.status === 401 || session.status === 403) return;
+        if (!session.ok) throw new Error();
+        const identity = await session.json();
+        if (!identity.success || !identity.data || signal.aborted) throw new Error();
+        const user: AuthUser = identity.data;
+        if (user.role !== Role.Requesting_Office) return;
+        setActiveUser(user);
+        const response = await fetch('/api/pr/queue', {
+          method: 'POST', signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ role: user.role, departmentId: user.departmentId }),
+        });
+        if (response.status === 401 || response.status === 403) {
+          setActiveUser(null);
+          return;
+        }
+        if (!response.ok) throw new Error();
+        const result = await response.json();
+        if (!result.success || !Array.isArray(result.data)) throw new Error();
+        if (signal.aborted) return;
+        const departmentRequests: DepartmentPRNode[] = result.data;
+        setRequests(departmentRequests);
+        // Consume transient feedback only after the authorized records load.
         try {
-          const response = await fetch('/api/pr/queue', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ role, departmentId }),
-          });
-          const result = await response.json();
-          if (!response.ok) throw new Error(result.error || 'Failed to fetch departmental requests.');
-          const departmentRequests: DepartmentPRNode[] = result.data || [];
-          setRequests(departmentRequests);
-          // Consume transient feedback only after the authorized records load.
-          try {
-            const message = sessionStorage.getItem('cpats:request-submitted');
-            if (message) {
-              sessionStorage.removeItem('cpats:request-submitted');
-              const submitted: unknown = JSON.parse(message);
-              if (submitted && typeof submitted === 'object' && 'id' in submitted && typeof submitted.id === 'string' && departmentRequests.some((record) => record.id === submitted.id)) {
-                setSubmissionConfirmation({ id: submitted.id, corrected: 'corrected' in submitted && submitted.corrected === true });
-              }
+          const message = sessionStorage.getItem('cpats:request-submitted');
+          if (message) {
+            sessionStorage.removeItem('cpats:request-submitted');
+            const submitted: unknown = JSON.parse(message);
+            if (submitted && typeof submitted === 'object' && 'id' in submitted && typeof submitted.id === 'string' && departmentRequests.some((record) => record.id === submitted.id)) {
+              setSubmissionConfirmation({ id: submitted.id, corrected: 'corrected' in submitted && submitted.corrected === true });
             }
-          } catch {
-            // Optional feedback must not prevent loading the request list.
           }
-          const params = new URLSearchParams(window.location.search);
-          const linkedRequest = departmentRequests.find((item) => item.id === params.get('prId'));
-          if (linkedRequest) {
-            const auditLogId = params.get('auditLogId');
-            setActiveInspectionNode(linkedRequest);
-            setHighlightedLogId(linkedRequest.auditLogs?.some((log) => log.id === auditLogId) ? auditLogId : null);
-          }
-        } catch (err: unknown) {
-          setSystemError(
-            err instanceof Error ? err.message : 'Network interrupt prevented loading requests.'
-          );
+        } catch {
+          // Optional feedback must not prevent loading the request list.
         }
-      });
-    };
+        const params = new URLSearchParams(window.location.search);
+        const linkedRequest = departmentRequests.find((item) => item.id === params.get('prId'));
+        if (linkedRequest) {
+          const auditLogId = params.get('auditLogId');
+          setActiveInspectionNode(linkedRequest);
+          const matched = auditLogId && linkedRequest.auditLogs?.some(log => log.id === auditLogId);
+          setHighlightedLogId(matched ? auditLogId : null);
+          setMissingEvent(params.has('auditLogId') && !matched);
+        } else if (params.has('prId')) setMissingLink(true);
+      } catch {
+        if (!signal.aborted) setSystemError('We could not load your department’s requests. Please try again.');
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [attempt]);
 
-    fetch('/api/auth/me')
-      .then((res) => res.json())
-      .then((res) => {
-        if (res.success && res.data) {
-          setActiveUser(res.data);
-          fetchDepartmentRequests(res.data.role, res.data.departmentId);
-        }
-      })
-      .catch(() => setSystemError('Failed to verify session credentials.'))
-      .finally(() => setUserLoading(false));
-  }, []);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!activeInspectionNode) return;
-    const frame = window.requestAnimationFrame(() => {
-      const target = highlightedLogId ? document.getElementById(`audit-${highlightedLogId}`) : recordsAreaRef.current;
-      target?.scrollIntoView({ behavior: 'auto', block: 'start' });
-    });
-    return () => window.cancelAnimationFrame(frame);
+    const event = highlightedLogId && document.getElementById('audit-' + highlightedLogId);
+    const target = event || recordsAreaRef.current;
+    target?.scrollIntoView({ block: 'start', behavior: 'instant' });
+    target?.querySelector<HTMLElement>(event ? 'summary' : '[data-inspection-back]')?.focus({ preventScroll: true });
   }, [activeInspectionNode, highlightedLogId]);
 
-  if (userLoading) return <LoadingLedger />;
+  if (loading) return <LoadingLedger />;
+  if (systemError) return (
+    <main className={styles.page}>
+      <h1>Track requests</h1>
+      <div role="alert" className={styles.loadError}>
+        <p>{systemError}</p>
+        <button type="button" className={trackingRecordActionClass} onClick={() => {
+          setActiveUser(null);
+          setLoading(true);
+          setSystemError(null);
+          setAttempt(value => value + 1);
+        }}>Retry</button>
+        {activeUser && <Link href="/dashboard/pr/new" className="underline">New request</Link>}
+        <Link href="/dashboard" className="underline">Back to dashboard</Link>
+      </div>
+    </main>
+  );
   if (!activeUser || activeUser.role !== Role.Requesting_Office) return <AccessDenied />;
-  if (isPending && requests.length === 0) return <LoadingLedger />;
+
 
   // ─── Filtered Records ────────────────────────────────────────────────────────
-  const filteredRequests = requests.filter((req) => {
-    if (!matchesQueueFilters({ ...req, department: req.department.name }, queueFilters)) return false;
-    const q = searchQuery.toLowerCase().trim();
-    const title = deriveItemSummaryTitle(req.itemsPayload, req.justification).toLowerCase();
-    const matchesSearch =
-      !q ||
-      title.includes(q) ||
-      req.id.toLowerCase().includes(q) ||
-      req.justification.toLowerCase().includes(q);
+  const counts: Record<RequestTab, number> = {
+    ALL: requests.length, ACTION_REQUIRED: 0, IN_PROGRESS: 0, APPROVED: 0, DECLINED: 0, CLOSED: 0,
+  };
+  for (const request of requests) counts[REQUEST_TAB_BY_STATUS[request.status]] += 1;
+  const { from, to } = filedBounds(filedRange, startDate, endDate);
+  const invalidDates = Boolean(from && to && to < from);
+  const query = searchQuery.trim();
+  const hasFilters = Boolean(query || statusFilter !== 'ALL' || waitingFor || filedRange !== 'any');
+  const filteredRequests = orderRequests(requests.filter((req) => {
+    if (statusFilter !== 'ALL' && REQUEST_TAB_BY_STATUS[req.status] !== statusFilter) return false;
+    const { createdAt, status } = req;
+    if (!matchesQueueFilters({ createdAt, status }, { from, to, department: '', status: waitingFor })) return false;
+    return matchesRequest(req, query);
+  }), sort);
+  const extraFilters = [
+    waitingFor && mapStatusToBadge(waitingFor).label,
+    filedRange !== 'any' && (filedRange === 'custom'
+      ? 'Filed ' + (from || 'any start') + ' – ' + (to || 'any end')
+      : { today: 'Filed today', week: 'Filed in last 7 days', month: 'Filed in last 30 days' }[filedRange]),
+  ].filter(Boolean);
+  function focusStatus(tab: RequestTab) {
+    const target = document.getElementById('request-tab-' + tab);
+    (target?.offsetHeight ? target : document.getElementById('request-status-select'))?.focus();
+  }
+  const pageCount = Math.max(1, Math.ceil(filteredRequests.length / REQUESTS_PER_PAGE));
+  const currentPage = Math.min(page, pageCount);
+  const pageStart = (currentPage - 1) * REQUESTS_PER_PAGE;
+  const visibleRequests = filteredRequests.slice(pageStart, pageStart + REQUESTS_PER_PAGE);
 
-    return matchesSearch && matchesStatusFilter(req.status, statusFilter);
-  });
+  function clearFilters(nextTab: RequestTab = 'ALL') {
+    setSearchQuery('');
+    setWaitingFor('');
+    setFiledRange('any');
+    setStartDate('');
+    setEndDate('');
+    setStatusFilter(nextTab);
+    setPage(1);
+  }
+
+  function changePage(nextPage: number) {
+    setPage(nextPage);
+    resultsHeadingRef.current?.focus({ preventScroll: true });
+    resultsHeadingRef.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }
 
   return (
     <>
@@ -879,67 +839,100 @@ export default function RequestTrackingPage() {
           {!activeInspectionNode && (
             <>
           {/* ─── Page Header ────────────────────────────────────────────────── */}
-          <RequesterPageHeader waveBackground title="Track requests" description="Follow your department’s requests, review office feedback, and see what needs your attention." department={`${activeUser.departmentName} (${activeUser.departmentCode})`} action={<Link href="/dashboard/pr/new" className={requesterPrimaryClass}><FilePlus2 className="size-4 shrink-0" aria-hidden="true" />New request</Link>} />
+          <header className={styles.trackHeader}>
+            <div>
+              <p>{activeUser.departmentName} ({activeUser.departmentCode})</p>
+              <h1>Track requests</h1>
+            </div>
+            <div className={styles.headerActions}>
+              {counts.ACTION_REQUIRED > 0 && <button type="button" className={styles.actionShortcut}
+                onClick={() => { clearFilters('ACTION_REQUIRED'); focusStatus('ACTION_REQUIRED'); }}>
+                <CircleAlert size={16} aria-hidden="true" /> Needs your action ({counts.ACTION_REQUIRED})
+              </button>}
+              <Link href="/dashboard/pr/new" className={requesterPrimaryClass}>
+                <FilePlus2 className="size-4 shrink-0" aria-hidden="true" />New request
+              </Link>
+            </div>
+          </header>
+          {missingLink && <div role="status" className={styles.loadError}>
+            <p>This linked request is unavailable. Showing your department’s requests.</p>
+            <button type="button" className="underline" onClick={() => setMissingLink(false)}>Dismiss</button>
+          </div>}
           {submissionConfirmation && (
             <div role="status" className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
               <CheckCircle2 className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
-              <div className="min-w-0 flex-1"><p className="font-semibold">{submissionConfirmation.corrected ? 'Corrected request resubmitted' : 'Purchase request submitted'}</p><p className="mt-1 leading-6">Your request is now with the Business Office for review.</p><button type="button" className="mt-2 min-h-11 text-left font-semibold underline underline-offset-4" onClick={() => { const record = requests.find((request) => request.id === submissionConfirmation.id); if (record) openInspection(record); }}>View submitted request</button></div>
+              <div className="min-w-0 flex-1"><p className="font-semibold">{submissionConfirmation.corrected ? 'Corrected request resubmitted' : 'Purchase request submitted'}</p><p className="mt-1 leading-6">Your request is now with the Business Office for review.</p><button type="button" className="mt-2 min-h-11 text-left font-semibold underline underline-offset-4" ref={confirmationRef} onClick={event => { const record = requests.find((request) => request.id === submissionConfirmation.id); if (record) openInspection(record, event.currentTarget); }}>View submitted request</button></div>
               <button type="button" aria-label="Dismiss submission confirmation" onClick={() => setSubmissionConfirmation(null)} className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-emerald-100"><X className="size-4" aria-hidden="true" /></button>
             </div>
           )}
 
-          {/* ─── System Error Banner ─────────────────────────────────────────── */}
-          {systemError && (
-            <div
-              role="alert"
-              className="p-4 bg-rose-50 border border-rose-200 border-l-4 border-l-rose-600 rounded-xl text-rose-900 text-sm font-medium flex items-start justify-between gap-2.5 shadow-sm"
-            >
-              <div className="flex items-start gap-2">
-                <CircleAlert className="mt-1 size-4 shrink-0" aria-hidden="true" />
-                <span>{systemError}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSystemError(null)}
-                className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg text-rose-800 hover:bg-rose-100"
-                aria-label="Dismiss error"
-              >
-                <X className="size-4" aria-hidden="true" />
+          <div className={styles.searchPanel}>
+            <SummaryStatsBar counts={counts} active={statusFilter} onFilter={tab => {
+              setStatusFilter(tab);
+              setPage(1);
+            }} />
+            <div className={styles.filters}>
+              <label className={styles.searchField}>Search requests
+                <input type="search" value={searchQuery} placeholder="Item, request reference or reason"
+                  onChange={event => { setSearchQuery(event.target.value); setPage(1); }} />
+              </label>
+              <label className={styles.mobileStatus}>Status
+                <select id="request-status-select" value={statusFilter} onChange={event => {
+                  setStatusFilter(event.target.value as RequestTab);
+                  setPage(1);
+                }}>
+                  {REQUEST_TABS.map(({ id, label }) => <option key={id} value={id}>{label} ({counts[id]})</option>)}
+                </select>
+              </label>
+              <label>Sort by
+                <select value={sort} onChange={event => { setSort(event.target.value as RequestSort); setPage(1); }}>
+                  {Object.entries(requestSorts).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
+              <button type="button" className={styles.moreToggle} aria-expanded={moreOpen || invalidDates} disabled={invalidDates}
+                aria-controls="request-filters" onClick={() => setMoreOpen(value => !value)}>
+                {invalidDates ? 'Check dates' : moreOpen ? 'Hide filters' : 'More filters'}{extraFilters.length > 0 && ' (' + extraFilters.length + ')'}
               </button>
-            </div>
-          )}
-
-          {/* ─── Search & Filter Control Bar ────────────────────────────────── */}
-          <div className={`rounded-xl border border-slate-200 bg-white space-y-4 ${styles.searchPanel}`}>
-            <p className="text-sm font-semibold text-slate-950">Find a request</p>
-            <div className={styles.commandBar}>
-              {/* Search */}
-              <div className={`relative ${styles.searchField}`}>
-                <SearchIcon className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-600 size-4 select-none pointer-events-none"/>
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search by equipment name, reference ID, or justification…"
-                  className="w-full min-w-0 h-11 pl-10 pr-12 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-500 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15 outline-none transition"
-                  aria-label="Search requisitions"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    className="absolute right-0.5 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-emerald-700"
-                    aria-label="Clear search"
-                  >
-                    <X className="size-4" aria-hidden="true" />
-                  </button>
+              <div id="request-filters" className={styles.extraFields} data-open={moreOpen || invalidDates}>
+                <label>Current stage
+                  <select value={waitingFor} onChange={event => { setWaitingFor(event.target.value as PRStatus | ''); setPage(1); }}>
+                    <option value="">Any stage</option>
+                    {Object.values(PRStatus).map(status => (
+                      <option key={status} value={status}>{mapStatusToBadge(status).label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>Date filed
+                  <select value={filedRange} onChange={event => { setFiledRange(event.target.value as FiledRange); setPage(1); }}>
+                    <option value="any">Any time</option>
+                    <option value="today">Today</option>
+                    <option value="week">Last 7 days</option>
+                    <option value="month">Last 30 days</option>
+                    <option value="custom">Choose dates</option>
+                  </select>
+                </label>
+                {filedRange === 'custom' && (
+                  <div className={styles.dateFields}>
+                    <label>
+                      Start date
+                      <input type="date" value={startDate}
+                        onChange={event => { setStartDate(event.target.value); setPage(1); }} />
+                    </label>
+                    <label>
+                      End date
+                      <input type="date" value={endDate} aria-invalid={invalidDates}
+                        aria-describedby={invalidDates ? 'filed-date-error' : undefined}
+                        onChange={event => { setEndDate(event.target.value); setPage(1); }} />
+                    </label>
+                    {invalidDates && <p id="filed-date-error" role="alert" className="text-sm text-rose-800">End date must be on or after Start date.</p>}
+                  </div>
                 )}
               </div>
-              <SummaryStatsBar requests={requests} active={statusFilter} onFilter={setStatusFilter} />
             </div>
-
-            <div className={styles.advanced}><QueueFilters records={requests.map(req => ({ ...req, department: req.department.name }))} value={queueFilters} onChange={setQueueFilters} onClear={() => { setSearchQuery(''); setStatusFilter('ALL'); }} /></div>
-            <p role="status" className="text-sm text-slate-600">{filteredRequests.length} of {requests.length} requests shown</p>
+            {hasFilters && <div className={styles.filterSummary}>
+              <span>{[REQUEST_TABS.find(tab => tab.id === statusFilter)?.label, query && '“' + searchQuery.trim() + '”', ...extraFilters].filter(Boolean).join(' · ')}</span>
+              <button type="button" onClick={() => { clearFilters(); focusStatus('ALL'); }}>Clear filters</button>
+            </div>}
           </div>
             </>
           )}
@@ -947,38 +940,36 @@ export default function RequestTrackingPage() {
           {/* ─── Records / Empty State ───────────────────────────────────────── */}
           <section ref={recordsAreaRef} className="scroll-mt-36" aria-label="Department procurement records">
           {activeInspectionNode && (
-            <InspectionPanel node={activeInspectionNode} onBack={closeInspection} highlightedLogId={highlightedLogId} />
+            <InspectionPanel node={activeInspectionNode} onBack={closeInspection} highlightedLogId={highlightedLogId} missingEvent={missingEvent} />
           )}
           <div className={activeInspectionNode ? 'hidden' : undefined}>
-          {isPending ? (
-            <div className="flex items-center justify-center py-16 gap-3 text-slate-500">
-              <div className="w-5 h-5 border-2 border-[#047857] border-t-transparent rounded-full animate-spin" />
-              <span className="text-sm font-medium">Refreshing ledger…</span>
-            </div>
-          ) : filteredRequests.length === 0 ? (
+          {invalidDates ? null : filteredRequests.length === 0 ? (
             <RequisitionEmptyState
               statusFilter={statusFilter}
               searchQuery={searchQuery}
               totalCount={requests.length}
               onReset={() => {
-                setSearchQuery('');
-                setStatusFilter('ALL');
-                setQueueFilters({ from: '', to: '', department: '', status: '' });
+                clearFilters();
+                focusStatus('ALL');
               }}
             />
           ) : (
-            <>
+            <div className={styles.results}>
+              <h2 ref={resultsHeadingRef} tabIndex={-1} className={styles.resultsHeading} aria-live="polite">
+                {hasFilters ? filteredRequests.length + ' of ' + requests.length + ' requests' : requests.length + (requests.length === 1 ? ' request' : ' requests')}
+                {pageCount > 1 && <span className="ml-2 text-xs font-normal text-slate-600">
+                  {pageStart + 1}–{pageStart + visibleRequests.length} shown
+                </span>}
+              </h2>
               {/* ═══════════════════════════════════════════════════════════════ */}
               {/* Phone and tablet: stacked request cards                       */}
               {/* ═══════════════════════════════════════════════════════════════ */}
               <div className={`space-y-3 ${styles.cards}`}>
-                <p className="text-[12px] font-semibold text-slate-600 px-0.5">
-                  Showing {filteredRequests.length} of {requests.length} requisitions
-                </p>
-                {filteredRequests.map((req) => (
+                {visibleRequests.map((req) => (
                   <MobileRequisitionCard
                     key={req.id}
                     req={req}
+                    reference={referenceFor(req.id)}
                     onInspect={openInspection}
                   />
                 ))}
@@ -987,136 +978,41 @@ export default function RequestTrackingPage() {
               {/* ═══════════════════════════════════════════════════════════════ */}
               {/* Desktop: request table when adequate width is available        */}
               {/* ═══════════════════════════════════════════════════════════════ */}
-              <div className={`overflow-hidden rounded-xl border border-slate-200 bg-white ${styles.register}`}>
-                {/* Table header context */}
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
-                  <span className="text-[12px] font-semibold text-slate-600 tracking-normal">
-                    Department Procurement Records — {activeUser.departmentCode}
-                  </span>
-                  <span className="text-[12px] font-semibold text-slate-600">
-                    {filteredRequests.length} record{filteredRequests.length !== 1 ? 's' : ''}
-                  </span>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full table-fixed border-collapse text-left" role="table">
-                    <colgroup><col className="w-[13%]" /><col className="w-[24%]" /><col className="w-[18%]" /><col className="w-[10%]" /><col className="w-[18%]" /><col className="w-[17%]" /></colgroup>
+              <div className={styles.register}>
+                <div className={`overflow-hidden rounded-xl border bg-white ${styles.registerPanel}`}>
+                  <table className="w-full table-fixed border-collapse text-left">
+                    <colgroup>
+                      <col /><col style={{ width: '20%' }} />
+                      <col style={{ width: '12%' }} /><col style={{ width: '12%' }} />
+                      <col style={{ width: '13%' }} /><col className={styles.actionColumn} />
+                    </colgroup>
                     <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
-                        <th scope="col" className="px-5 py-3.5 whitespace-nowrap">
-                          Reference
-                        </th>
-                        <th scope="col" className="px-5 py-3.5">
-                          Requested Item Specifications
-                        </th>
-                        <th scope="col" className="px-5 py-3.5">
-                          Justification
-                        </th>
-                        <th scope="col" className="px-5 py-3.5 whitespace-nowrap">
-                          Date Filed
-                        </th>
-                        <th scope="col" className="px-5 py-3.5 whitespace-nowrap">
-                          Current Stage
-                        </th>
-                        <th scope="col" className="px-5 py-3.5 text-right whitespace-nowrap">
-                          Action
-                        </th>
+                      <tr className="border-b border-slate-200">
+                        <th scope="col">Item</th>
+                        <th scope="col">Where it is now</th>
+                        <th scope="col" aria-sort={sort === 'updated' ? 'descending' : undefined}>Last updated</th>
+                        <th scope="col" aria-sort={sort === 'updated' ? undefined : sort === 'newest' ? 'descending' : 'ascending'}>Date filed</th>
+                        <th scope="col">Waiting time</th>
+                        <th scope="col">Action</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 text-sm text-slate-700">
-                      {filteredRequests.map((req) => {
-                        const badge = mapStatusToBadge(req.status);
-                        const itemTitle = deriveItemSummaryTitle(req.itemsPayload, req.justification);
+                    <tbody className="divide-y divide-slate-100">
+                      {visibleRequests.map((req) => {
+                        const item = summarizeItems(req.itemsPayload);
                         const isReturned = req.status === PRStatus.Returned_for_Correction;
-                        const isDeclined = req.status === PRStatus.Declined;
-
-
                         return (
-                          <tr
-                            key={req.id}
-                            data-action-needed={isReturned}
-                            className={`transition-colors ${
-                              isReturned
-                                ? 'bg-white hover:bg-slate-50'
-                                : 'hover:bg-slate-50/60'
-                            }`}
-                          >
-                            {/* Reference Code */}
-                            <td className="px-5 py-4 whitespace-nowrap">
-                              <div className="space-y-1">
-                                <code className="break-all font-mono text-xs leading-5 text-slate-600" title={req.id}>
-                                  {req.id.substring(0, 13)}…
-                                </code>
-                                {req.isDirectPoBypass && (
-                                  <span className="block text-[12px] font-semibold text-[#064E3B] bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 tracking-normal w-fit">
-                                    Pre-Approved
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-
-                            {/* Item Name */}
-                            <td className="px-5 py-5 align-top">
-                              <span className="block break-words text-sm font-semibold leading-6 text-slate-900 [overflow-wrap:anywhere]">
-                                {itemTitle}
-                              </span>
-                            </td>
-
-                            {/* Justification */}
-                            <td
-                              className="px-5 py-5 align-top text-sm leading-6 text-slate-600"
-                              title={req.justification}
-                            >
-                              <span className="line-clamp-2 break-words [overflow-wrap:anywhere]">{req.justification}</span>
-                            </td>
-
-                            {/* Date */}
-                            <td className="px-5 py-4 whitespace-nowrap">
-                              <time className="text-xs leading-5 text-slate-600">
-                                {new Date(req.createdAt).toLocaleDateString('en-PH', {
-                                  month: 'short',
-                                  day: 'numeric',
-                                  year: 'numeric',
-                                })}
+                          <tr key={req.id} data-action-needed={isReturned} className="relative hover:bg-slate-50/60">
+                            <td><RequestListItem item={item} reference={referenceFor(req.id)} /></td>
+                            <td><RequestStage status={req.status} /></td>
+                            <td><time dateTime={req.updatedAt} className="text-xs text-slate-600">{FILED_DATE_FORMAT.format(new Date(req.updatedAt))}</time></td>
+                            <td>
+                              <time dateTime={req.createdAt} className="text-xs text-slate-600">
+                                {FILED_DATE_FORMAT.format(new Date(req.createdAt))}
                               </time>
                             </td>
-
-                            {/* Status Badge */}
-                            <td className="px-5 py-5 align-top">
-                              <span
-                                className={`inline-flex max-w-full items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium leading-5 border ${badge.badgeClass}`} data-request-status="true"
-                              >
-                                <StatusIcon status={req.status} />
-                                {badge.label}
-                              </span>
-                              <WaitingTime record={req} />
-                            </td>
-
-                            {/* Action Button */}
-                            <td className="px-5 py-5 text-right align-top">
-                              <button
-                                type="button"
-                                onClick={() => openInspection(req)}
-                                title={isReturned ? 'View requested changes' : isDeclined ? 'View decline notice' : 'View details'}
-                                className={trackingRecordActionClass}
-                              >
-                                {isReturned ? (
-                                  <>
-                                    <AlertTriangleIcon className="size-3.5 shrink-0" />
-                                    <span>View requested changes</span>
-                                  </>
-                                ) : isDeclined ? (
-                                  <>
-                                    <FileTextIcon className="size-3.5 shrink-0" />
-                                    <span>View decline notice</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <HistoryIcon className="size-3.5 shrink-0" />
-                                    <span>View details</span>
-                                  </>
-                                )}
-                              </button>
+                            <td className={styles.stageAge}><WaitingTime record={req} compact /></td>
+                            <td>
+                              <RequestDetailsButton request={req} title={item.title} onInspect={openInspection} />
                             </td>
                           </tr>
                         );
@@ -1125,7 +1021,20 @@ export default function RequestTrackingPage() {
                   </table>
                 </div>
               </div>
-            </>
+              {pageCount > 1 && (
+                <nav className={styles.pagination} aria-label="Request pages">
+                  <button type="button" className={trackingRecordActionClass} disabled={currentPage === 1}
+                    onClick={() => changePage(currentPage - 1)}>
+                    <ChevronLeft className="size-4" aria-hidden="true" /> Previous
+                  </button>
+                  <span className="text-sm">Page {currentPage} of {pageCount}</span>
+                  <button type="button" className={trackingRecordActionClass} disabled={currentPage === pageCount}
+                    onClick={() => changePage(currentPage + 1)}>
+                    Next <ChevronRight className="size-4" aria-hidden="true" />
+                  </button>
+                </nav>
+              )}
+            </div>
           )}
           </div>
           </section>
