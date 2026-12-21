@@ -1,5 +1,7 @@
 'use client';
 
+import { draftItem, restoreItem } from './request-items';
+
 import { useEffect, useRef, useState } from 'react';
 import { FilePenLine, LoaderCircle, Save, Trash2 } from 'lucide-react';
 import { actionFeedback } from '@/components/ui/action-feedback';
@@ -19,7 +21,7 @@ async function loadSavedDraft(id: string): Promise<DraftReply['data']> {
   // Do not replace the current form with a damaged or unsupported snapshot.
   const parsed = RequestDraftPayloadSchema.safeParse(result.data.payload);
   if (!parsed.success) throw new Error('This draft could not be restored. Your current form has been kept.');
-  return { ...result.data, payload: parsed.data };
+  return { ...result.data, payload: { ...parsed.data, items: parsed.data.items.map(item => draftItem(restoreItem(item, ''))) } };
 }
 
 export function useRequestDrafts(enabled: boolean, payload: RequestDraftPayload, restore: (payload: RequestDraftPayload | null) => void) {

@@ -105,7 +105,7 @@ export default function RequestTemplates({ payload, disabled, onUse, onBusyChang
         <label className="min-w-0 flex-1 text-sm font-medium">Template name<input value={name} onChange={event => setName(event.target.value)} maxLength={120} disabled={blocked} placeholder="For example: Monthly office supplies" className={`${requesterFieldClass} mt-2`} /></label>
         <button type="button" disabled={blocked || !name.trim()} onClick={() => void save()} className={requesterSecondaryClass}><Save className="size-4 shrink-0" aria-hidden="true" />Save template</button>
       </div>
-      <p className="mt-3 text-xs leading-5 text-slate-600">Complete item specifications and whole quantities first. Approval attachments and fast-track choices are not stored in templates. Save draft separately to keep your current work.</p>
+      <p className="mt-3 text-xs leading-5 text-slate-600">Confirm categories and enter item names and whole quantities first. Save draft separately to keep your current work.</p>
     </details>
     {busy && <p role="status" className="mt-3 flex items-center gap-2 text-sm text-slate-600"><LoaderCircle className="size-4 animate-spin" aria-hidden="true" />Working with templates…</p>}
     {notice && <p role="status" className="mt-3 break-words text-sm leading-6 text-emerald-900 [overflow-wrap:anywhere]">{notice}</p>}
