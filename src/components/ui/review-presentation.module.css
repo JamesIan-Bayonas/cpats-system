@@ -4,6 +4,19 @@
   border-radius: 10px; background: white; text-align: left; color: var(--portal-ink, #142e25);
   cursor: pointer; transition: background-color 120ms, border-color 120ms;
 }
+.card[data-unread] { position: relative; }
+.card[data-unread] .title { padding-inline-end: 1rem; font-weight: 700; }
+.unreadDot {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 10px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #e50046;
+  pointer-events: none;
+}
+@media (forced-colors: active) { .unreadDot { border: 2px solid ButtonText; } }
 .card:hover { background: var(--portal-mint, #f1f7f3); border-color: var(--portal-emerald, #1f7a4d); }
 .card[aria-pressed="true"] { background: var(--portal-mint, #f1f7f3); border-left-color: var(--portal-emerald, #1f7a4d); }
 .card:focus-visible { outline: 2px solid var(--cpats-focus, #1f7a4d); outline-offset: 2px; }

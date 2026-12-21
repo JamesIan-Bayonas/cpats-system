@@ -7,8 +7,8 @@ import { waitingTimeLabel } from '@/shared/queue-insights';
 import { WaitingTime } from './QueueFilters';
 import styles from './review-presentation.module.css';
 
-export function ReviewPreviewCard({ task, selected, onSelect, reviewCue, wrapTitle }: {
-  task: QueueTask; selected: boolean; onSelect: (id: string) => void; reviewCue?: string; wrapTitle?: boolean;
+export function ReviewPreviewCard({ task, selected, onSelect, reviewCue, wrapTitle, category }: {
+  task: QueueTask & { unread?: boolean }; selected: boolean; onSelect: (id: string) => void; reviewCue?: string; wrapTitle?: boolean; category?: string;
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -21,12 +21,14 @@ export function ReviewPreviewCard({ task, selected, onSelect, reviewCue, wrapTit
     : task.timing ? waitingTimeLabel(task.timing, now).replace('In current stage: ', 'Waiting ') : task.status?.replaceAll('_', ' ') || 'Awaiting review';
   const tone = label === 'Approved' ? 'approved' : label === 'Declined' ? 'declined' : 'waiting';
   const Icon = label === 'Approved' ? CheckCircle2 : label === 'Declined' ? XCircle : label === 'Returned' ? Undo2 : Clock3;
-  return <button type="button" className={styles.card} data-wrap-title={wrapTitle || undefined} aria-pressed={selected}
-    aria-label={`${task.title} · ${reviewCue ? reviewCue + ' · ' : ''}${label} · ${task.dateLabel}`} onClick={() => onSelect(task.id)}>
+  return <button type="button" className={styles.card} data-unread={task.unread || undefined} data-wrap-title={wrapTitle || undefined} aria-pressed={selected}
+    aria-label={`${task.unread ? 'Unread, ' : ''}${task.title} · ${category ? category + ' · ' : ''}${reviewCue ? reviewCue + ' · ' : ''}${label} · ${task.dateLabel}`} onClick={() => onSelect(task.id)}>
+    {task.unread && <span aria-hidden="true" className={styles.unreadDot} />}
     <span className={styles.title} title={task.title}>{task.title}</span>
+    {category && <span className="text-xs text-slate-600">{category}</span>}
     <span className={styles.meta}><span className={styles.office} title={task.department}>{task.officeCode || task.department?.split(' · ')[0] || task.subtitle.split(/[•·]/)[0].trim()}</span>
       <span className={`${styles.badge} ${styles[tone]}`}><Icon size={12} aria-hidden="true" /><span>{label}</span></span></span>
-    {reviewCue && <span className="text-xs font-semibold">{reviewCue}</span>}
+    {reviewCue && <span className="w-fit max-w-full rounded bg-emerald-50 px-1.5 text-xs font-semibold text-emerald-900">{reviewCue}</span>}
     <span className={styles.footer}><time dateTime={task.dateTime || task.createdAt}>{task.dateLabel}</time><span title={task.id}>Ref …{task.id.slice(-8)}</span></span>
   </button>;
 }
@@ -65,10 +67,11 @@ export function useReviewViewport(root: RefObject<HTMLElement | null>, detail: R
   }, [root, detail, selectedId, enabled]);
 }
 
-export function ReviewRecordHeader({ task, showJustification = false }: { task: QueueTask; showJustification?: boolean }) {
+export function ReviewRecordHeader({ task, category, showJustification = false }: { task: QueueTask; category?: string; showJustification?: boolean }) {
   const [feedback, setFeedback] = useState('');
   return <><section className="review-record-header" aria-label="Selected record context">
     <h2 className="line-clamp-2 text-base font-semibold">{task.title}</h2>
+    {category && <p className="text-xs text-slate-600">{category}</p>}
     <p className={styles.meta}><span className={styles.office}>{task.department?.split(' · ')[0] || task.subtitle}</span>
       <span className={`${styles.badge} ${styles.waiting}`}><Clock3 size={12} aria-hidden="true" />{task.status?.replaceAll('_', ' ') || 'Awaiting review'}</span></p>
     <div className="flex min-w-0 items-center gap-2 text-xs"><code className="min-w-0 flex-1 break-all">{task.id}</code>
