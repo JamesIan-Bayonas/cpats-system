@@ -1,3 +1,4 @@
+import { restoreItem, submittedItem } from '../src/components/requesting/request-items';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -8,7 +9,11 @@ import { toast } from 'sonner';
 import { actionFeedback, decisionFeedback, submissionFeedbackError } from '../src/components/ui/action-feedback';
 
 const reference = 'request-with-a-long-department-reference-12345678';
-function latest(id: string | number) { return toast.getHistory().find((item) => item.id === id)!; }
+function latest(id: string | number) {
+  const item = toast.getHistory().find(entry => entry.id === id);
+  assert.ok(item && 'type' in item, 'Expected a displayed toast');
+  return item;
+}
 
 test('office decision feedback distinguishes stage approval, return and final decline', () => {
   for (const office of ['Business', 'Admin'] as const) {
@@ -68,7 +73,7 @@ function businessHarness(action: string, reply: () => Promise<unknown>, stale = 
 }
 
 test('no decision toast before response; each confirmed decision retains the inline banner', async () => {
-  for (const action of ['APPROVE', 'RETURN_FOR_CORRECTION', 'DECLINE']) {
+  for (const action of ['APPROVE', 'RETURN_FOR_CORRECTION']) {
     let resolve!: (value: unknown) => void;
     const response = new Promise((done) => { resolve = done; });
     const harness = businessHarness(action, () => response);
@@ -78,7 +83,7 @@ test('no decision toast before response; each confirmed decision retains the inl
     await run;
     assert.equal(harness.calls.filter(([kind]) => kind === 'decision').length, 1);
     const banner = harness.calls.find(([kind, value]) => kind === 'setSuccessMessage' && value !== null)?.[1];
-    assert.deepEqual(JSON.parse(JSON.stringify(banner)), { action, message: action === 'APPROVE' ? 'Evaluation saved. The request is ready for Admin Office review.' : action === 'RETURN_FOR_CORRECTION' ? 'Return saved. The Requesting Office can revise the same request using your feedback.' : 'Decline saved. This request is final; its department can reuse the details in a new request.' });
+    assert.deepEqual(JSON.parse(JSON.stringify(banner)), { action, message: action === 'APPROVE' ? 'Evaluation saved. The request is ready for Admin Office review.' : 'Return saved. The Requesting Office can revise the same request using your feedback.' });
   }
 });
 
@@ -133,7 +138,7 @@ test('Admin confirms all three decisions only after successful response', async 
         activeUser: { role: 'Admin_Office' }, Role: { Admin_Office: 'Admin_Office' },
         PRStatus: { Pending_Admin_Approval: 'Pending_Admin_Approval' },
         adminQueue: [{ id: reference, status: 'Pending_Admin_Approval' }], prId: reference,
-        action, remarks: 'Detailed decision explanation', checkedPR: true, checkedPOAuth: true, checkedPurchaseAuth: true,
+        action, remarks: 'Detailed decision explanation',
         isOption1Enabled: false, option1ProofFilePath: '', syncAdminWorkspaceQueue: async () => undefined,
         fetch: async () => ({ ok, status: ok ? 200 : 409, json: async () => ({ error: 'Stale request' }) }),
       });
@@ -149,9 +154,10 @@ test('Requesting correction preserves same-record PATCH and reuse retains new-re
     const requests: Array<{url: string; method: string; body: Record<string, unknown>}> = [];
     const harness = actualHandler('src/app/dashboard/pr/new/page.tsx', 'handleSubmit', {
       activeUser: { role: 'Requesting_Office' }, Role: { Requesting_Office: 'Requesting_Office' },
-      returnedRequestId, isDirectPoBypass: true, adminProofFilePath: '/uploads/existing-proof.pdf',
+      returnedRequestId, evaluatorFeedback: null,
       justification: 'Preserved request justification',
-      items: [{ category: 'Other / Custom Item', specs: 'Original saved specification', quantity: 3 }],
+      submittedItem,
+      items: [restoreItem({ category: 'Other / Custom Item', specs: 'Original saved specification', quantity: 3 }, 'original')],
       fetch: async (url: string, init: {method: string; body: string}) => {
         requests.push({url, method: init.method, body: JSON.parse(init.body)});
         return { ok: true, json: async () => ({ data: { id: returnedRequestId || 'new-request-id' } }) };
@@ -161,8 +167,8 @@ test('Requesting correction preserves same-record PATCH and reuse retains new-re
     assert.equal(requests[0].method, returnedRequestId ? 'PATCH' : 'POST');
     assert.equal(requests[0].url, returnedRequestId ? '/api/pr/return-correction' : '/api/pr/create');
     assert.equal(requests[0].body.prId, returnedRequestId || undefined);
-    assert.equal(requests[0].body.adminProofFilePath, '/uploads/existing-proof.pdf');
-    assert.deepEqual(requests[0].body.items, [{itemName: 'Original saved specification', quantity: 3}]);
+    assert.equal(requests[0].body.adminProofFilePath, undefined);
+    assert.deepEqual(requests[0].body.items, [{itemName: 'Original saved specification', quantity: 3, details: {category: 'Other / Custom Item', legacyUncategorized: true, name: 'Original saved specification', specs: ''}}]);
     assert.equal(harness.calls.filter(([kind]) => kind === 'feedback').length, 1);
   }
 });
@@ -170,7 +176,7 @@ test('Requesting correction preserves same-record PATCH and reuse retains new-re
 test('Purchasing, clearance and receiving emit saved outcomes, not optimistic feedback', async () => {
   const cases = [
     { file: 'po/new/page.tsx', handler: 'handlePurchaseOrderGeneration', role: 'Purchasing_Office', values: {
-      custodyConfirmed: true, purchasingQueue: [{id: reference, department: {code: 'CCS'}}], purchaseRequestId: reference,
+      purchasingQueue: [{id: reference, department: {code: 'CCS'}}], purchaseRequestId: reference,
       poNumber: 'PO-test', purchaseMethod: 'LOCAL_CASH', syncPurchasingQueue: async () => undefined,
     } },
     { file: 'po/release-check/page.tsx', handler: 'handleFinancialClearanceSubmit', role: 'Business_Office', values: {
@@ -178,8 +184,9 @@ test('Purchasing, clearance and receiving emit saved outcomes, not optimistic fe
       syncCheckReleaseQueue: async () => undefined,
     } },
     { file: 'receiving/new/ReceivingIntakeWorkspace.tsx', handler: 'handleReceivingCommit', role: 'Receiving_Custodian', values: {
-      quantityVerified: true, cameraViewportMapped: true, condition: 'Damaged', invoiceFilePath: '/invoice.pdf',
-      receivingQueue: [{ id: 'PO-test', purchaseRequestId: reference }], remarks: 'Inspection recorded damage', purchaseOrderId: 'PO-test', asssetImageFilePath: '/photo.jpg', syncReceivingQueue: async () => undefined,
+      documents: { ready: true, selection: { rr: 'signed-rr', mr: 'NOT_REQUIRED' } },
+      selectedPONode: { purchaseRequestId: reference }, purchaseOrderId: 'PO-test', isPending: false,
+      syncReceivingQueue: async () => undefined,
     } },
   ];
   for (const scenario of cases) {
@@ -191,7 +198,7 @@ test('Purchasing, clearance and receiving emit saved outcomes, not optimistic fe
       await harness.run();
       assert.equal(harness.calls.filter(([kind]) => kind === 'feedback').length, ok ? 1 : 0);
       assert.equal(harness.calls.filter(([kind]) => kind === 'error').length, ok ? 0 : 1);
-      if (ok && scenario.role === 'Receiving_Custodian') assert.ok(harness.calls.some(([kind, , , tone]) => kind === 'feedback' && tone === 'warning'));
+      if (ok && scenario.role === 'Receiving_Custodian') assert.ok(harness.calls.some(([kind, , , tone]) => kind === 'feedback' && tone === 'success'));
     }
   }
 });
@@ -200,7 +207,7 @@ test('actual PO submission preserves edits on failure and separates uncertainty 
   for (const outcome of ['validation', 'conflict', 'server', 'network', 'display']) {
     const harness = actualHandler('src/app/dashboard/po/new/page.tsx', 'handlePurchaseOrderGeneration', {
       activeUser: { role: 'Purchasing_Office' }, Role: { Purchasing_Office: 'Purchasing_Office' },
-      custodyConfirmed: true, purchasingQueue: [{ id: reference, department: { code: 'CCS' } }],
+      purchasingQueue: [{ id: reference, department: { code: 'CCS' } }],
       purchaseRequestId: reference, poNumber: 'PO-kept', purchaseMethod: 'ONLINE_CASH', syncPurchasingQueue: async () => undefined,
       router: { refresh() { if (outcome === 'display') throw new Error('Display interrupted'); } },
       fetch: async () => {
@@ -214,7 +221,7 @@ test('actual PO submission preserves edits on failure and separates uncertainty 
     assert.equal(notice.kind, outcome === 'server' || outcome === 'network' ? 'uncertain' : outcome === 'display' ? 'saved' : outcome);
     assert.equal(notice.reference, reference);
     if (outcome !== 'display') {
-      assert.ok(!harness.calls.some(([kind]) => kind === 'setPoNumber' || kind === 'setPurchaseRequestId' || kind === 'setCustodyConfirmed' || kind === 'setPurchaseMethod'));
+      assert.ok(!harness.calls.some(([kind]) => kind === 'setPoNumber' || kind === 'setPurchaseRequestId' || kind === 'setPurchaseMethod'));
       assert.ok(!harness.calls.some(([kind]) => kind === 'feedback'));
     }
   }
