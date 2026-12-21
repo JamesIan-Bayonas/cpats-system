@@ -2,10 +2,13 @@
 body:has(main#review-viewport-page) { overflow: hidden; }
 main#review-viewport-page {
   display: flex; flex-direction: column; height: calc(100dvh - var(--review-shell-height, 6rem));
-  min-height: 0; overflow: hidden; padding-block: 12px;
+  min-height: 0; overflow: hidden;
 }
+main#review-viewport-page,
+main.business-evaluation-page.business-clearance-page { padding-block: 12px; }
 main#review-viewport-page > * { flex-shrink: 0; min-height: 0; }
 main#review-viewport-page > * + * { margin-top: 8px; }
+main.business-evaluation-page.business-clearance-page > * + * { margin-top: 8px; }
 main#review-viewport-page :is(.business-page-introduction,.admin-page-introduction) { padding-block: 0; }
 main#review-viewport-page :is(.business-records-toolbar,.admin-view-segments) button { min-height: 36px; padding-block: 4px; }
 main#review-viewport-page :is(.business-records-toolbar) > p { font-size: 12px; line-height: 18px; }
@@ -46,7 +49,7 @@ main#review-viewport-page :is(.business-action-bar,.admin-action-bar) {
 main#review-viewport-page :is(.business-action-context,.admin-action-context) { display: none; }
 main#review-viewport-page :is(.business-action-buttons,.admin-action-buttons) { width: 100%; }
 main#review-viewport-page :is(.business-detail-tabs,.admin-detail-tabs) { margin-top: 4px; padding-bottom: 0; }
-main#review-viewport-page :is(.business-detail-tab,.admin-detail-tab,.business-copy-button,.admin-copy-button) { min-height: 32px; padding-block: 4px; }
+main#review-viewport-page :is(.business-detail-tab,.admin-detail-tab,.business-copy-button) { min-height: 32px; padding-block: 4px; }
 main#review-viewport-page .admin-list-pagination { gap: 4px; padding: 6px; }
 main#review-viewport-page .admin-list-pagination :is(button,select) { min-height: 32px; }
 main#review-viewport-page .admin-portal-progress { margin-block: 4px; grid-template-columns: repeat(auto-fit, minmax(8rem,1fr)); }
@@ -87,4 +90,35 @@ main#review-viewport-page :is(.po-preparation-form,.receiving-intake-form) { pad
   main#review-viewport-page :is(.po-preparation-workspace,.receiving-intake-workspace) { grid-template-columns: minmax(0,1fr); }
   main#review-viewport-page [data-mobile-view="detail"] :is(.po-preparation-list,.receiving-intake-list),
   main#review-viewport-page [data-mobile-view="queue"] :is(.po-preparation-detail,.receiving-intake-detail) { display: none; }
+}
+
+main#review-viewport-page {
+  & :is(.business-review-form, .admin-review-form) {
+    & :is(section, article, .rounded-xl):is(.p-4, .p-5, .admin-surface) {
+      padding: var(--cpats-space-12);
+    }
+    & :is(.mt-3, .mt-4, .mt-5) {
+      margin-top: var(--cpats-space-8);
+    }
+    & :is(.pt-3, .pt-4, .pt-5) {
+      padding-top: var(--cpats-space-8);
+    }
+    & :is(.space-y-3, .space-y-4, .space-y-5) > :not(:last-child) {
+      margin-block-end: var(--cpats-space-8);
+    }
+    & :is(dl, div):is(.gap-3, .gap-4) {
+      row-gap: var(--cpats-space-8);
+    }
+    & h2 {
+      font-size: var(--cpats-type-16);
+      line-height: 1.25;
+    }
+    & :is(h3, h4) {
+      font-size: var(--cpats-type-14);
+      line-height: 1.4;
+    }
+    & :is(p, dd, blockquote).text-sm {
+      line-height: 1.45;
+    }
+  }
 }

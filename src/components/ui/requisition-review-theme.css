@@ -1,0 +1,78 @@
+.requisition-review-theme {
+  --font-sans: var(--font-source-sans), sans-serif;
+  --font-mono: var(--font-sans);
+  font-family: var(--font-sans);
+}
+
+.cpats-dashboard-shell:has(.requisition-review-theme),
+.cpats-dashboard-shell:has(.requisition-review-theme) #cpats-header,
+.requisition-review-theme {
+  --portal-forest: #24533F;
+  --portal-mint: #F6F7F5;
+  --portal-line: #DDE2DE;
+  --portal-ink: #1F2924;
+  --portal-muted: #5B6660;
+  --color-white: #FFFFFF;
+  --cpats-border: var(--portal-line);
+}
+
+.cpats-dashboard-shell:has(.requisition-review-theme) {
+  background: var(--portal-mint);
+}
+
+.requisition-review-theme :is(.text-slate-800, .text-slate-900, .text-slate-950) { color: var(--portal-ink); }
+.requisition-review-theme :is(.text-slate-500, .text-slate-600, .text-slate-700) { color: var(--portal-muted); }
+.requisition-review-theme :is(.border-slate-200, .border-slate-300) { border-color: var(--portal-line); }
+.requisition-review-theme.business-evaluation-page .business-page-introduction > p { color: var(--color-emerald-800); }
+
+.requisition-review-theme .business-evaluation-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cpats-space-8) var(--cpats-space-16);
+  padding: var(--cpats-space-4) var(--cpats-space-12);
+}
+.requisition-review-theme .business-evaluation-result > button {
+  min-height: var(--cpats-control-default);
+  flex: none;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+@media (max-width: 30rem) {
+  .requisition-review-theme .business-evaluation-result { flex-direction: column; align-items: flex-start; gap: 0; }
+  .requisition-review-theme .business-evaluation-result > button { align-self: flex-end; min-height: var(--cpats-control-touch); }
+}
+
+.requisition-review-theme [data-review-decision] {
+  --decision-background: var(--color-white);
+  --decision-border: var(--portal-line);
+  --decision-text: var(--portal-ink);
+  background: var(--decision-background);
+  border-color: var(--decision-border);
+  color: var(--decision-text);
+}
+.requisition-review-theme [data-review-decision][aria-pressed="true"][data-decision="APPROVE"] {
+  --decision-background: #EDF3EF;
+  --decision-border: #5F8A73;
+  --decision-text: var(--portal-forest);
+}
+.requisition-review-theme [data-review-decision][aria-pressed="true"][data-decision="RETURN_FOR_CORRECTION"] {
+  --decision-background: #F6F1E4;
+  --decision-border: #A8874A;
+  --decision-text: #6B5222;
+}
+.requisition-review-theme [data-review-decision][aria-pressed="true"][data-decision="DECLINE"] {
+  --decision-background: #F6ECEA;
+  --decision-border: #AD6F68;
+  --decision-text: #7C332D;
+}
+.requisition-review-theme [data-review-decision]:focus-visible {
+  outline: 2px solid var(--portal-forest);
+  outline-offset: 2px;
+}
+
+.requisition-review-theme.requisition-review-theme :is(h1, h2, h3, h4) {
+  font-family: var(--font-spectral), serif;
+  font-weight: 600;
+}
