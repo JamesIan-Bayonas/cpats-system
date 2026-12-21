@@ -78,7 +78,15 @@ export async function POST(request: NextRequest) {
           where: { id: targetPO.purchaseRequestId, status: PRStatus.Awaiting_Check_Issuance, updatedAt: parentPR.updatedAt },
           data: { 
             status: PRStatus.Ready_for_Purchase,
-            itemsPayload: items
+            // Billing changes prices. Keep the original metadata only for the same line.
+            itemsPayload: items.map((item, index) => {
+              const original = Array.isArray(parentPR.itemsPayload) ? parentPR.itemsPayload[index] : null;
+              if (original && typeof original === 'object' && !Array.isArray(original)
+                && original.itemName === item.itemName && original.quantity === item.quantity && original.details) {
+                return { ...item, details: original.details };
+              }
+              return item;
+            })
           }
         });
       } else {

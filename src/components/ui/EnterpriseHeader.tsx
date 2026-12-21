@@ -7,7 +7,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { Role } from '@prisma/client';
 import { useUnsavedNavigation } from '@/components/ui/UnsavedChanges';
 import NotificationBell from '@/components/ui/NotificationBell';
-import { TrackRequestsUnreadBadge } from '@/components/ui/NotificationUpdates';
+import { NOTIFICATIONS_CHANGED, TrackRequestsUnreadBadge, UnreadCountBadge } from '@/components/ui/NotificationUpdates';
 import { TRACK_REQUESTS_PATH } from '@/shared/notification-destinations';
 import { ASSET_REGISTER_ROLES } from '@/shared/asset-access';
 import './compact-header.css';
@@ -54,6 +54,44 @@ const ROLE_LABELS: Record<string, string> = {
   Global_Auditor: 'Global Auditor',
   System_Administrator: 'System Administrator',
 };
+
+function ClearanceBadge({ pathname }: { pathname: string }) {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    let pending: AbortController | undefined;
+    const refresh = async () => {
+      if (document.hidden) return;
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
+      try {
+        const response = await fetch('/api/pr/queue', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ role: Role.Business_Office, clearanceCountOnly: true, clearanceUnread: true }),
+          signal: controller.signal, cache: 'no-store',
+        });
+        const result = await response.json();
+        if (!controller.signal.aborted) setCount(response.ok && result.success && Number.isInteger(result.count) ? result.count : 0);
+      } catch {
+        if (!controller.signal.aborted) setCount(0);
+      }
+    };
+    void refresh();
+    const interval = window.setInterval(refresh, 30000);
+    window.addEventListener(NOTIFICATIONS_CHANGED, refresh);
+    window.addEventListener('cpats:clearance-refreshed', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      pending?.abort();
+      window.clearInterval(interval);
+      window.removeEventListener(NOTIFICATIONS_CHANGED, refresh);
+      window.removeEventListener('cpats:clearance-refreshed', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [pathname]);
+  return count > 0 ? <><UnreadCountBadge count={count} className="text-xs" />
+    <span className="sr-only">, {count} unread clearance {count === 1 ? 'request' : 'requests'}</span></> : null;
+}
 
 export default function EnterpriseHeader({ initialUser = null, activeRole: propRole, departmentCode: propCode }: EnterpriseHeaderProps) {
   const pathname = usePathname();
@@ -123,7 +161,7 @@ export default function EnterpriseHeader({ initialUser = null, activeRole: propR
     { name: 'Track Orders', number: '04T', href: '/dashboard/po/track', allowedRoles: [Role.Purchasing_Office] },
     { name: 'Monthly Reports', number: '04R', href: '/dashboard/po/reports', allowedRoles: [Role.Purchasing_Office] },
     { name: 'Check Release', number: '04B', href: '/dashboard/po/release-check', allowedRoles: [Role.Business_Office] },
-    { name: 'Cargo Intake', number: '05', href: '/dashboard/receiving/new', allowedRoles: [Role.Receiving_Custodian] },
+    { name: 'Receiving confirmation', number: '05', href: '/dashboard/receiving/new', allowedRoles: [Role.Receiving_Custodian] },
     { name: 'Receiving history', number: '05H', href: '/dashboard/receiving/history', allowedRoles: [Role.Receiving_Custodian] },
     { name: 'Audit Console', number: '06', href: '/dashboard/audit', allowedRoles: [Role.Global_Auditor] },
     { name: 'Asset register', number: 'QR', href: '/dashboard/assets', allowedRoles: ASSET_REGISTER_ROLES },
@@ -176,7 +214,7 @@ export default function EnterpriseHeader({ initialUser = null, activeRole: propR
       }}>
         {authorizedSteps.map(step => {
           const { label, Icon } = presentation(step);
-          return <Link key={step.href} href={step.href} onClick={event => { handleWorkflowNavigation(event, step); setMobileOpen(false); }} aria-current={pathname === step.href ? 'page' : undefined} className="cpats-header-link"><>{Icon ? <Icon className="size-4 shrink-0" aria-hidden="true" /> : <span className="font-mono text-xs">{step.number}</span>}{label}{step.href === TRACK_REQUESTS_PATH && <TrackRequestsUnreadBadge />}</></Link>;
+          return <Link key={step.href} href={step.href} onClick={event => { handleWorkflowNavigation(event, step); setMobileOpen(false); }} aria-current={pathname === step.href ? 'page' : undefined} className="cpats-header-link"><>{Icon ? <Icon className="size-4 shrink-0" aria-hidden="true" /> : <span className="font-mono text-xs">{step.number}</span>}{label}{displayRole === Role.Business_Office && step.href === '/dashboard/po/release-check' && <ClearanceBadge pathname={pathname} />}{step.href === TRACK_REQUESTS_PATH && <TrackRequestsUnreadBadge />}</></Link>;
         })}
         <HelpNavigationLink active={pathname === '/dashboard/help'} />
       </nav>
