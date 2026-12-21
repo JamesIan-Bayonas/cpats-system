@@ -2,11 +2,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { PRStatus, Role } from '@prisma/client';
 import { prisma } from '@/shared/prisma';
-import { CreatePRSchema } from '@/validation/pr.schema';
+import { StandardPRSchema } from '@/validation/pr.schema';
 import { authorizeRequest } from '@/shared/rbac';
 import { dispatchNotificationForAuditLog } from '@/shared/notifications';
 import { SubmitRequestDraftSchema } from '@/validation/request-draft.schema';
-import { assertEvidenceReferences, EvidenceError } from '@/shared/evidence';
 
 class DraftSubmissionError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -19,7 +18,7 @@ export async function POST(request: NextRequest) {
     const activeUser = auth.user;
 
     const rawBody = await request.json();
-    const validation = CreatePRSchema.safeParse(rawBody);
+    const validation = StandardPRSchema.safeParse(rawBody);
 
     if (!validation.success) {
       return NextResponse.json(
@@ -28,8 +27,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { justification, isDirectPoBypass, adminProofFilePath, items } = validation.data;
-    await assertEvidenceReferences(activeUser, adminProofFilePath);
+    const { justification, items } = validation.data;
     const hasDraftReference = rawBody.draftId !== undefined || rawBody.draftVersion !== undefined;
     const draftValidation = hasDraftReference ? SubmitRequestDraftSchema.safeParse(rawBody) : null;
     if (draftValidation && !draftValidation.success) {
@@ -37,8 +35,6 @@ export async function POST(request: NextRequest) {
     }
     const draftReference = draftValidation?.success ? draftValidation.data : null;
 
-    // Fast-Track Business Office & Admin Recording Workflow:
-    // Requisitions with Pre-Approved Letters enter Pending_Business_Approval to guarantee an auditable digital trail
     const initialStatus = PRStatus.Pending_Business_Approval;
 
     const executionResult = await prisma.$transaction(async (tx) => {
@@ -63,8 +59,8 @@ export async function POST(request: NextRequest) {
           departmentId: activeUser.departmentId,
           creatorId: activeUser.id,
           justification: justification,
-          isDirectPoBypass: isDirectPoBypass,
-          adminProofFilePath: isDirectPoBypass ? adminProofFilePath : null,
+          isDirectPoBypass: false,
+          adminProofFilePath: null,
           status: initialStatus,
           itemsPayload: items,
         },
@@ -76,9 +72,7 @@ export async function POST(request: NextRequest) {
           actorId: activeUser.id,
           previousState: null,
           newState: initialStatus,
-          remarks: isDirectPoBypass
-            ? `Requisition initialized with Executive Pre-Approved Letter attached [${adminProofFilePath}]. Dispatched to Business Office for fast-track fiscal recording and audit logging.`
-            : "Purchase request created and submitted to Business Office for evaluation.",
+          remarks: "Purchase request created and submitted to Business Office for evaluation.",
         },
       });
 
@@ -95,7 +89,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: executionResult.record, ...(draftReference ? { replayed: executionResult.replayed } : {}) }, { status: executionResult.replayed ? 200 : 201 });
   } catch (error: unknown) {
-    if (error instanceof EvidenceError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     if (error instanceof DraftSubmissionError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     console.error("CRITICAL BACKEND FAILURE:", error);
     return NextResponse.json({ success: false, error: "Internal Server Execution Failure" }, { status: 500 });

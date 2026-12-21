@@ -4,8 +4,7 @@ import { z } from 'zod';
 import { prisma } from '@/shared/prisma';
 import { authorizeRequest } from '@/shared/rbac';
 import { dispatchNotificationForAuditLog } from '@/shared/notifications';
-import { CreatePRSchema } from '@/validation/pr.schema';
-import { assertEvidenceReferences, EvidenceError } from '@/shared/evidence';
+import { StandardPRSchema } from '@/validation/pr.schema';
 import { isWorkflowConflict, WORKFLOW_CONFLICT_MESSAGE } from '@/shared/workflow-conflict';
 
 const RequestIdSchema = z.string().uuid();
@@ -30,10 +29,11 @@ export async function GET(request: NextRequest) {
       where: { id: parsedId.data },
       include: {
         auditLogs: {
-          where: { newState: PRStatus.Returned_for_Correction },
+          where: { newState: { in: [PRStatus.Returned_for_Correction, PRStatus.Pending_Business_Revision] } },
           orderBy: { createdAt: 'desc' },
-          take: 1,
+          take: 2,
           select: {
+            id: true, previousState: true, newState: true,
             remarks: true,
             createdAt: true,
             actor: { select: { role: true } },
@@ -62,9 +62,12 @@ export async function GET(request: NextRequest) {
         id: record.id,
         justification: record.justification,
         itemsPayload: record.itemsPayload,
-        isDirectPoBypass: record.isDirectPoBypass,
         adminProofFilePath: record.adminProofFilePath,
+        isDirectPoBypass: record.isDirectPoBypass,
         returnFeedback: record.auditLogs[0] ?? null,
+        adminFeedback: record.auditLogs[0]?.previousState === PRStatus.Pending_Business_Revision
+          && record.auditLogs[1]?.newState === PRStatus.Pending_Business_Revision
+          && record.auditLogs[1]?.actor.role === Role.Admin_Office ? record.auditLogs[1] : null,
       },
     });
   } catch (error: unknown) {
@@ -83,7 +86,7 @@ export async function PATCH(request: NextRequest) {
 
     const rawBody = await request.json();
     const parsedId = RequestIdSchema.safeParse(rawBody?.prId);
-    const validation = CreatePRSchema.safeParse(rawBody);
+    const validation = StandardPRSchema.safeParse(rawBody);
 
     if (!parsedId.success) {
       return NextResponse.json(
@@ -101,7 +104,10 @@ export async function PATCH(request: NextRequest) {
 
     const currentRecord = await prisma.purchaseRequest.findUnique({
       where: { id: parsedId.data },
-      select: { departmentId: true, status: true, updatedAt: true },
+      select: { departmentId: true, status: true, updatedAt: true,
+        auditLogs: { where: { newState: PRStatus.Returned_for_Correction }, orderBy: { createdAt: 'desc' },
+          take: 1, select: { id: true, previousState: true } },
+      },
     });
 
     if (!currentRecord || currentRecord.departmentId !== auth.user.departmentId) {
@@ -111,6 +117,11 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
+    const feedback = currentRecord.auditLogs?.[0];
+    if ((feedback?.previousState === PRStatus.Pending_Business_Revision || rawBody.correctionId !== undefined)
+      && (!feedback?.id || feedback.id !== rawBody.correctionId)) {
+      return NextResponse.json({ success: false, error: 'This correction has changed. Reopen it from Track Requests.' }, { status: 409 });
+    }
     if (currentRecord.status !== PRStatus.Returned_for_Correction) {
       return NextResponse.json(
         { success: false, error: 'This request was already processed and cannot be resubmitted again.' },
@@ -118,8 +129,7 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const { justification, isDirectPoBypass, adminProofFilePath, items } = validation.data;
-    await assertEvidenceReferences(auth.user, adminProofFilePath);
+    const { justification, items } = validation.data;
     const executionResult = await prisma.$transaction(async (tx) => {
       const updateResult = await tx.purchaseRequest.updateMany({
         where: {
@@ -131,8 +141,6 @@ export async function PATCH(request: NextRequest) {
         data: {
           justification,
           itemsPayload: items,
-          isDirectPoBypass,
-          adminProofFilePath: isDirectPoBypass ? adminProofFilePath : null,
           status: PRStatus.Pending_Business_Approval,
         },
       });
@@ -157,7 +165,6 @@ export async function PATCH(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: executionResult.record });
   } catch (error: unknown) {
-    if (error instanceof EvidenceError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     if (isWorkflowConflict(error)) return NextResponse.json({ success: false, error: WORKFLOW_CONFLICT_MESSAGE }, { status: 409 });
     if (error instanceof StaleReturnedRequestError) {
       return NextResponse.json(

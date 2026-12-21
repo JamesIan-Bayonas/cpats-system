@@ -53,8 +53,8 @@ export async function GET(request: NextRequest) {
         id: record.id,
         justification: record.justification,
         itemsPayload: record.itemsPayload,
-        isDirectPoBypass: record.isDirectPoBypass,
         adminProofFilePath: record.adminProofFilePath,
+        isDirectPoBypass: record.isDirectPoBypass,
         feedback: record.auditLogs[0] ?? null,
       },
     });
