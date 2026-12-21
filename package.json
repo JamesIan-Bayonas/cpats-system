@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "clearance:setup": "node --import tsx scripts/setup-clearance-reads.ts",
     "build": "next build",
     "start": "next start",
     "lint": "eslint"
