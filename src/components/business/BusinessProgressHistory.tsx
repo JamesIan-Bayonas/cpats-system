@@ -1,9 +1,10 @@
 'use client';
 
+import { revisionLabel } from '../../shared/revision-label';
+
 import { useId, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { PRStatus, Role } from '@prisma/client';
-import { BusinessVerificationDetails } from './BusinessVerificationDetails';
 
 export interface BusinessProgressEvent {
   id?: string;
@@ -12,8 +13,6 @@ export interface BusinessProgressEvent {
   newState: PRStatus;
   remarks: string | null;
   actor: { email: string; role: Role };
-  businessNecessityVerified?: boolean | null;
-  businessBudgetAvailable?: boolean | null;
 }
 
 export function orderedBusinessProgressEvents(auditLogs: readonly BusinessProgressEvent[], order: 'latest' | 'oldest') {
@@ -43,18 +42,15 @@ export function BusinessProgressHistory({ auditLogs, embedded = false }: { audit
           const latest = number === events.length;
           const label = events.length === 1 ? 'First and latest recorded event' : number === 1 ? 'First recorded event' : latest ? 'Latest recorded event' : 'Recorded event';
           const tone = latest && event.newState === PRStatus.Declined ? 'border-rose-200 bg-rose-50'
-            : latest && event.newState === PRStatus.Returned_for_Correction ? 'border-amber-200 bg-amber-50'
+            : latest && (event.newState === PRStatus.Returned_for_Correction || event.newState === PRStatus.Pending_Business_Revision) ? 'border-amber-200 bg-amber-50'
             : latest ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-slate-50';
           return <li key={event.id || number} className="relative min-w-0 pl-6 sm:pl-8">
             <span aria-hidden="true" className="absolute -left-[17px] top-4 grid size-8 place-items-center rounded-full border border-slate-300 bg-white text-xs font-semibold tabular-nums text-slate-800">{number}</span>
             <div className={`min-w-0 rounded-lg border p-4 ${tone}`}>
               <p className="text-xs font-semibold text-slate-600">Event {number} of {events.length} · {label}</p>
               <p className="mt-2 break-words text-sm font-semibold text-slate-900 [overflow-wrap:anywhere]">{event.newState.replace(/_/g, ' ')}</p>
+              {revisionLabel(event) && <p className="mt-1 text-sm font-medium">{revisionLabel(event)}</p>}
               {event.remarks && <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700 [overflow-wrap:anywhere]">{event.remarks}</p>}
-              {event.actor.role === Role.Business_Office &&
-                (event.previousState === PRStatus.Pending_Business_Approval || event.previousState === PRStatus.Returned_for_Correction) &&
-                (event.newState === PRStatus.Pending_Admin_Approval || event.newState === PRStatus.Returned_for_Correction || event.newState === PRStatus.Declined) &&
-                <BusinessVerificationDetails decision={event} />}
               <p className="mt-3 break-words text-xs leading-5 text-slate-600 [overflow-wrap:anywhere]">{event.actor.role.replace(/_/g, ' ')} · {event.actor.email}<br /><time dateTime={event.createdAt}>{new Date(event.createdAt).toLocaleString()}</time></p>
             </div>
           </li>;

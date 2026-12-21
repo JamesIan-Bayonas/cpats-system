@@ -6,7 +6,7 @@ import { BusinessProgressHistory, BusinessProgressEvent, orderedBusinessProgress
 
 const states = [PRStatus.Pending_Business_Approval, PRStatus.Pending_Admin_Approval, PRStatus.Approved_Awaiting_PO, PRStatus.Awaiting_Check_Issuance, PRStatus.Ready_for_Purchase, PRStatus.Received_and_Closed];
 const roles = [Role.Requesting_Office, Role.Business_Office, Role.Admin_Office, Role.Purchasing_Office, Role.Business_Office, Role.Receiving_Custodian];
-const events: BusinessProgressEvent[] = states.map((newState, index) => ({ id: `event-${index}`, newState, previousState: index ? states[index - 1] : null, createdAt: `2026-10-08T08:0${index}:00Z`, remarks: `Saved note ${index}`, actor: { role: roles[index], email: `office-${index}@example.invalid` }, businessNecessityVerified: true, businessBudgetAvailable: false }));
+const events: BusinessProgressEvent[] = states.map((newState, index) => ({ id: `event-${index}`, newState, previousState: index ? states[index - 1] : null, createdAt: `2026-10-08T08:0${index}:00Z`, remarks: `Saved note ${index}`, actor: { role: roles[index], email: `office-${index}@example.invalid` } }));
 const render = (logs: readonly BusinessProgressEvent[]) => renderToStaticMarkup(<BusinessProgressHistory auditLogs={logs} />);
 
 test('completed journey defaults to receipt first, with chronological numbering and preserved evidence', () => {
@@ -20,7 +20,7 @@ test('completed journey defaults to receipt first, with chronological numbering 
     if (index) assert.ok(markup.indexOf(`Saved note ${index}`) < markup.indexOf(`Saved note ${index - 1}`));
   }
   assert.match(markup, /First recorded event/); assert.match(markup, /Latest recorded event/);
-  assert.match(markup, /Confirmed/); assert.match(markup, /Not confirmed/);
+  assert.doesNotMatch(markup, /Saved fiscal confirmations|Purchase necessity|Budget availability/);
   assert.equal(JSON.stringify(newestFirst), original);
   assert.doesNotMatch(markup, /<button|<input|<form/);
   assert.match(markup, /Latest update first/); assert.match(markup, /Show history/);

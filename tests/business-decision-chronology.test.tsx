@@ -6,7 +6,7 @@ import { BusinessDecisionChronology, BusinessReviewEvent } from '../src/componen
 import { AdminFeedbackContext } from '../src/components/business/AdminFeedbackContext';
 
 const business: BusinessReviewEvent = { id: 'business', createdAt: '2026-10-07T08:18:33Z', newState: PRStatus.Pending_Admin_Approval,
-  remarks: 'Original fiscal approval', actor: { role: Role.Business_Office, email: 'finance@example.invalid' }, businessNecessityVerified: null, businessBudgetAvailable: false };
+  remarks: 'Original fiscal approval', actor: { role: Role.Business_Office, email: 'finance@example.invalid' } };
 const admin: BusinessReviewEvent = { id: 'admin', createdAt: '2026-10-07T08:18:54Z', newState: PRStatus.Declined,
   remarks: 'Final Admin feedback', actor: { role: Role.Admin_Office, email: 'admin@example.invalid' } };
 const render = (status: PRStatus, auditLogs: BusinessReviewEvent[], businessDecision: BusinessReviewEvent | undefined = business) => renderToStaticMarkup(<BusinessDecisionChronology status={status} auditLogs={auditLogs} businessDecision={businessDecision} />);
@@ -17,7 +17,7 @@ test('Admin decline is displayed before earlier fiscal approval, below the store
   assert.ok(markup.indexOf('Admin Office decision · Declined') < markup.indexOf('Earlier Business Office decision · Historical'));
   assert.match(markup, /Recorded outcome: Approved/); assert.match(markup, /1 · Most recent saved review/); assert.match(markup, /2 · Earlier review · Historical/);
   assert.match(markup, /Final Admin feedback/); assert.match(markup, /Original fiscal approval/);
-  assert.match(markup, /Not recorded/); assert.match(markup, /Not confirmed/);
+  assert.doesNotMatch(markup, /Saved fiscal confirmations|Purchase necessity|Budget availability/);
   assert.doesNotMatch(markup, /<button|<input|<form/);
 });
 

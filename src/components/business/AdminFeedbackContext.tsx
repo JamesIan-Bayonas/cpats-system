@@ -17,7 +17,7 @@ function reason(event: AdminEvent) {
 export function AdminFeedbackContext({ auditLogs = [], status, sections = 'all' }: { auditLogs?: AdminEvent[]; status: PRStatus; sections?: 'all' | 'latest' | 'previous' }) {
   // Both callers provide server-ordered events, newest first, including tied timestamps.
   const decisions = auditLogs.filter(event => event.actor.role === Role.Admin_Office &&
-    (event.newState === PRStatus.Approved_Awaiting_PO || event.newState === PRStatus.Returned_for_Correction || event.newState === PRStatus.Declined));
+    (event.newState === PRStatus.Approved_Awaiting_PO || event.newState === PRStatus.Pending_Business_Revision || event.newState === PRStatus.Returned_for_Correction || event.newState === PRStatus.Declined));
   const latest = decisions[0];
   const negatives = decisions.filter(event => event.newState !== PRStatus.Approved_Awaiting_PO);
   if (!negatives.length && sections !== 'latest') return null;
