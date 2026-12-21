@@ -6,28 +6,23 @@ import { describeSubmissionIssue, SubmissionResponseError, type SubmissionIssue 
 import { actionFeedback, submissionFeedbackError } from '@/components/ui/action-feedback';
 
 import React, { useState, useEffect, useRef, useTransition, useCallback } from 'react';
-import { CheckCircle2, CircleAlert, ClipboardCheck, ExternalLink, ImageIcon, FileText, LoaderCircle, MessageSquareText, Minus, Plus, Trash2, Upload, X } from 'lucide-react';
+import { CircleAlert, ClipboardCheck, LoaderCircle, MessageSquareText, Minus, Plus, Trash2, X } from 'lucide-react';
 import { RequesterPageHeader, RequesterSection, RequesterFieldError, TrackRequestsLink, requesterFieldClass, requesterPrimaryClass, requesterSecondaryClass } from '@/components/requesting/RequesterUI';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import Image from 'next/image';
 import { Role } from '@prisma/client';
 import { AuthUser } from '@/shared/session';
 import { DraftSaveButton, RequestDraftWorkspace, useRequestDrafts } from '@/components/requesting/RequestDrafts';
 import { useUnsavedChanges, useUnsavedForm } from '@/components/ui/UnsavedChanges';
 import RequestTemplates from '@/components/requesting/RequestTemplates';
 import type { RequestDraftPayload } from '@/validation/request-draft.schema';
-import { REQUEST_ITEM_CATEGORIES } from '@/validation/request-draft.schema';
+import { ItemCategory } from '@/components/requesting/ItemCategory';
+import { draftItem, parseStoredItems, restoreItem, submittedItem, type PurchaseItemState } from '@/components/requesting/request-items';
 import styles from '@/components/requesting/request-new.module.css';
 
-interface PurchaseItemState {
-  id: string;
-  category: string;
-  specs: string;
-  quantity: number;
-}
 
 interface ReturnFeedbackState {
+  id?: string;
   remarks: string | null;
   createdAt: string;
   actor: { role: Role };
@@ -39,7 +34,6 @@ interface ZodSubErrors {
 
 interface ZodFormErrors {
   justification?: ZodSubErrors;
-  adminProofFilePath?: ZodSubErrors;
   items?: Record<string, unknown>;
 }
 
@@ -59,39 +53,7 @@ function itemValidationMessages(errors: ZodFormErrors['items'], index: number): 
   });
 }
 
-const ITEM_CATEGORIES: readonly string[] = REQUEST_ITEM_CATEGORIES;
 
-const parseStoredItems = (payload: unknown): PurchaseItemState[] => {
-  if (!Array.isArray(payload)) return [];
-
-  return payload.flatMap((entry, index) => {
-    if (!entry || typeof entry !== 'object') return [];
-    const itemName = 'itemName' in entry && typeof entry.itemName === 'string'
-      ? entry.itemName.trim()
-      : '';
-    const rawQuantity = 'quantity' in entry ? Number(entry.quantity) : 1;
-    if (!itemName) return [];
-
-    const separatorIndex = itemName.indexOf(' — ');
-    const possibleCategory = separatorIndex >= 0 ? itemName.slice(0, separatorIndex) : itemName;
-    const hasKnownCategory = ITEM_CATEGORIES.includes(possibleCategory);
-
-    return [{
-      id: `returned-item-${index + 1}`,
-      category: hasKnownCategory ? possibleCategory : 'Other / Custom Item',
-      specs: hasKnownCategory
-        ? separatorIndex >= 0 ? itemName.slice(separatorIndex + 3) : ''
-        : itemName,
-      quantity: Number.isInteger(rawQuantity) && rawQuantity > 0 ? rawQuantity : 1,
-    }];
-  });
-};
-
-const formatFileSize = (bytes: number | null) => {
-  if (bytes === null) return null;
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-};
 
 export default function NewPurchaseRequestPage() {
   const router = useRouter();
@@ -105,6 +67,8 @@ export default function NewPurchaseRequestPage() {
   const [userLoading, setUserLoading] = useState<boolean>(true);
   const [returnedRequestId, setReturnedRequestId] = useState<string | null>(null);
   const [sourceDeclineId, setSourceDeclineId] = useState<string | null>(null);
+  const [originalContext, setOriginalContext] = useState<{ fastTrack: boolean; proof: string | null } | null>(null);
+  const [adminFeedback, setAdminFeedback] = useState<ReturnFeedbackState | null>(null);
   const [evaluatorFeedback, setEvaluatorFeedback] = useState<ReturnFeedbackState | null>(null);
   const [correctionLoadFailed, setCorrectionLoadFailed] = useState(false);
   const [submissionRecorded, setSubmissionRecorded] = useState(false);
@@ -112,18 +76,10 @@ export default function NewPurchaseRequestPage() {
 
   // Form States
   const [justification, setJustification] = useState<string>('');
-  const [isDirectPoBypass, setIsDirectPoBypass] = useState<boolean>(false);
-  const [adminProofFilePath, setAdminProofFilePath] = useState<string>('');
-  const [attachedFileName, setAttachedFileName] = useState<string | null>(null);
-  const [attachedFileSize, setAttachedFileSize] = useState<number | null>(null);
-  const [attachedFileIsImage, setAttachedFileIsImage] = useState(false);
-  const [memoPreviewUrl, setMemoPreviewUrl] = useState<string | null>(null);
-  const [uploadingFile, setUploadingFile] = useState<boolean>(false);
   const [templateBusy, setTemplateBusy] = useState(false);
-  const memoFileInputRef = useRef<HTMLInputElement>(null);
 
   const [items, setItems] = useState<PurchaseItemState[]>([
-    { id: 'item-1', category: 'Monitors & Displays', specs: '', quantity: 1 },
+    { id: 'item-1', category: 'Monitors & Displays', name: '', specs: '', quantity: 1 },
   ]);
 
   const [submissionIssue, setSubmissionIssue] = useState<SubmissionIssue | null>(null);
@@ -132,23 +88,16 @@ export default function NewPurchaseRequestPage() {
   const errorBannerRef = useRef<HTMLDivElement>(null);
 
   const restoreDraft = useCallback((saved: RequestDraftPayload | null) => {
-    setItems(saved ? saved.items.map((item, index) => ({ ...item, id: `draft-item-${index + 1}` })) : [
-      { id: 'item-1', category: 'Monitors & Displays', specs: '', quantity: 1 },
+    setItems(saved ? saved.items.map((item, index) => restoreItem(item, `draft-item-${index + 1}`)) : [
+      { id: 'item-1', category: 'Monitors & Displays', name: '', specs: '', quantity: 1 },
     ]);
     setJustification(saved?.justification ?? '');
-    setIsDirectPoBypass(saved?.isDirectPoBypass ?? false);
-    setAdminProofFilePath(saved?.adminProofFilePath ?? '');
-    setAttachedFileName(saved?.attachedFileName ?? null);
-    setAttachedFileSize(saved?.attachedFileSize ?? null);
-    setAttachedFileIsImage(saved?.attachedFileIsImage ?? false);
-    setMemoPreviewUrl(null);
-    if (memoFileInputRef.current) memoFileInputRef.current.value = '';
     setSystemError(null); setSubmissionIssue(null); setFieldErrors(null);
   }, []);
   const draftsEnabled = !userLoading && activeUser?.role === Role.Requesting_Office && !returnedRequestId && !sourceDeclineId && !correctionLoadFailed;
   const requestPayload: RequestDraftPayload = {
-    items: items.map(({ category, specs, quantity }) => ({ category, specs, quantity })),
-    justification, isDirectPoBypass, adminProofFilePath, attachedFileName, attachedFileSize, attachedFileIsImage,
+    items: items.map(draftItem),
+    justification, isDirectPoBypass: false, adminProofFilePath: '', attachedFileName: null, attachedFileSize: null, attachedFileIsImage: false,
   };
   const drafts = useRequestDrafts(draftsEnabled, requestPayload, restoreDraft);
   const supportPreferenceKey = activeUser ? `cpats:request-tools:${activeUser.id}:${activeUser.departmentId}` : null;
@@ -166,8 +115,8 @@ export default function NewPurchaseRequestPage() {
     try { localStorage.setItem(supportPreferenceKey, event.currentTarget.open ? 'open' : 'closed'); }
     catch { /* The disclosure remains usable without browser storage. */ }
   };
-  const guard = useUnsavedForm(returnedRequestId || sourceDeclineId || 'ordinary', requestPayload, { enabled: !userLoading && activeUser?.role === Role.Requesting_Office && !correctionLoadFailed && !draftsEnabled && !submissionRecorded, blocked: isPending || uploadingFile });
-  const draftNavigation = useUnsavedChanges(drafts.dirty, { enabled: draftsEnabled && !submissionRecorded, blocked: isPending || uploadingFile || templateBusy || drafts.busy, confirm: drafts.requestLeave, allowUnload: drafts.allowUnload });
+  const guard = useUnsavedForm(returnedRequestId || sourceDeclineId || 'ordinary', requestPayload, { enabled: !userLoading && activeUser?.role === Role.Requesting_Office && !correctionLoadFailed && !draftsEnabled && !submissionRecorded, blocked: isPending });
+  const draftNavigation = useUnsavedChanges(drafts.dirty, { enabled: draftsEnabled && !submissionRecorded, blocked: isPending || templateBusy || drafts.busy, confirm: drafts.requestLeave, allowUnload: drafts.allowUnload });
 
   useEffect(() => {
     if (systemError) errorBannerRef.current?.focus();
@@ -225,18 +174,15 @@ export default function NewPurchaseRequestPage() {
         if (declineId) setSourceDeclineId(sourceResult.data.id);
         setJustification(sourceResult.data.justification || '');
         setItems(returnedItems.length > 0 ? returnedItems : [
-          { id: 'returned-item-1', category: 'Monitors & Displays', specs: '', quantity: 1 },
+          { id: 'returned-item-1', category: 'Monitors & Displays', name: '', specs: '', quantity: 1 },
         ]);
-        setIsDirectPoBypass(Boolean(sourceResult.data.isDirectPoBypass));
-        setAdminProofFilePath(sourceResult.data.adminProofFilePath || '');
+        setAdminFeedback(sourceResult.data.adminFeedback ?? null);
         setEvaluatorFeedback(sourceResult.data.returnFeedback || sourceResult.data.feedback || null);
+        setOriginalContext({
+          fastTrack: sourceResult.data.isDirectPoBypass === true,
+          proof: sourceResult.data.adminProofFilePath || null,
+        });
 
-        if (sourceResult.data.adminProofFilePath) {
-          const storedPath = String(sourceResult.data.adminProofFilePath);
-          const storedName = storedPath.split('/').pop() || 'Executive approval document';
-          setAttachedFileName(decodeURIComponent(storedName));
-          setAttachedFileIsImage(/\.(png|jpe?g|webp)$/i.test(storedPath));
-        }
       } catch (error: unknown) {
         if (!cancelled) {
           setSystemError(error instanceof Error ? error.message : 'Failed to load the request workspace.');
@@ -251,62 +197,6 @@ export default function NewPurchaseRequestPage() {
       cancelled = true;
     };
   }, []);
-
-  const clearMemoAttachment = () => {
-    if (memoPreviewUrl) URL.revokeObjectURL(memoPreviewUrl);
-    setAdminProofFilePath('');
-    setAttachedFileName(null);
-    setAttachedFileSize(null);
-    setAttachedFileIsImage(false);
-    setMemoPreviewUrl(null);
-    if (memoFileInputRef.current) memoFileInputRef.current.value = '';
-  };
-
-  useEffect(() => () => {
-    if (memoPreviewUrl) URL.revokeObjectURL(memoPreviewUrl);
-  }, [memoPreviewUrl]);
-
-  const handleProofFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const isImage = file.type.startsWith('image/');
-    const isPdf = file.type === 'application/pdf';
-    if (!isImage && !isPdf) {
-      setSystemError('Please choose a PNG, JPG, WEBP, or PDF copy of the signed executive memo.');
-      e.target.value = '';
-      return;
-    }
-
-    setSystemError(null); setSubmissionIssue(null);
-    clearMemoAttachment();
-    setUploadingFile(true);
-    setAttachedFileName(file.name);
-    setAttachedFileSize(file.size);
-    setAttachedFileIsImage(isImage);
-    if (isImage) setMemoPreviewUrl(URL.createObjectURL(file));
-
-    const formData = new FormData();
-    formData.append('file', file);
-
-    try {
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData,
-      });
-      const data = await res.json();
-      if (res.ok && data.url) {
-        setAdminProofFilePath(data.url);
-      } else {
-        throw new Error(data.error || 'Failed to upload attachment.');
-      }
-    } catch (err: unknown) {
-      setSystemError(err instanceof Error ? err.message : 'Error uploading memo attachment.');
-      clearMemoAttachment();
-    } finally {
-      setUploadingFile(false);
-    }
-  };
 
   const handleItemChange = (
     id: string,
@@ -339,7 +229,7 @@ export default function NewPurchaseRequestPage() {
       {
         id: `item-${Date.now()}`,
         category: 'Monitors & Displays',
-        specs: '',
+        name: '', specs: '',
         quantity: 1,
       },
     ]);
@@ -368,34 +258,23 @@ export default function NewPurchaseRequestPage() {
       return;
     }
 
-    if (isDirectPoBypass && !adminProofFilePath) {
-      setSystemError('Compliance Notice: Please attach the signed executive memo to submit under the Pre-Approved protocol.');
-      return;
+    for (const [index, item] of items.entries()) {
+      const pending = item.editingCategory !== undefined;
+      if (pending || !item.name.trim()) {
+        setSystemError('Item ' + (index + 1) + (pending ? ': Confirm or cancel the custom category.' : ': Enter an item name.'));
+        document.getElementById(item.id + (pending ? '-custom' : '-name'))?.focus();
+        return;
+      }
     }
-
-    const formattedPayloadItems = items.map((item) => {
-      const isOther = item.category === 'Other / Custom Item';
-      const synthesizedName = !isOther && item.category
-        ? item.specs.trim()
-          ? `${item.category} — ${item.specs.trim()}`
-          : item.category
-        : item.specs.trim() || 'Custom Item';
-
-      return {
-        itemName: synthesizedName,
-        quantity: item.quantity,
-      };
-    });
+    const formattedPayloadItems = items.map(submittedItem);
 
     startTransition(async () => {
       let committed = false;
       try {
         const payload = {
           ...(draftsEnabled && drafts.active ? { draftId: drafts.active.id, draftVersion: drafts.active.version } : {}),
-          ...(returnedRequestId && { prId: returnedRequestId }),
+          ...(returnedRequestId && { prId: returnedRequestId, correctionId: evaluatorFeedback?.id }),
           justification,
-          isDirectPoBypass,
-          ...(isDirectPoBypass && { adminProofFilePath }),
           items: formattedPayloadItems,
         };
 
@@ -444,7 +323,7 @@ export default function NewPurchaseRequestPage() {
 
   if (userLoading) {
     return (
-      <div role="status" className="min-h-[60dvh] flex flex-col items-center justify-center space-y-3 font-sans">
+      <div role="status" className={`min-h-[60dvh] flex flex-col items-center justify-center space-y-3 font-sans ${styles.route}`}>
         <div className="w-8 h-8 border-3 border-emerald-700 border-t-transparent rounded-full animate-spin" />
         <span className="text-xs font-semibold text-slate-500 tracking-wide">
           Loading Department Workspace…
@@ -455,12 +334,12 @@ export default function NewPurchaseRequestPage() {
 
   if (!activeUser || activeUser.role !== Role.Requesting_Office) {
     return (
-      <div className="max-w-md mx-auto my-12 p-6 bg-white border border-rose-200 rounded-2xl shadow-sm text-center font-sans space-y-3">
+      <div className={`max-w-md mx-auto my-12 p-6 bg-white border border-rose-200 rounded-2xl shadow-sm text-center font-sans space-y-3 ${styles.route}`}>
         <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto text-xl font-bold">
           !
         </div>
         <h2 className="text-base font-bold text-slate-900">Access Restricted</h2>
-        <p className="text-xs text-slate-500 leading-relaxed">
+        <p className="text-sm text-slate-500 leading-relaxed">
           Your account (<span className="font-semibold text-slate-700">{activeUser?.role.replace(/_/g, ' ') || 'Guest'}</span>) is not permitted to initiate purchase requests.
         </p>
         <Link
@@ -475,12 +354,12 @@ export default function NewPurchaseRequestPage() {
 
   if (correctionLoadFailed) {
     return (
-      <div className="max-w-lg mx-auto my-12 p-6 bg-white border border-orange-200 rounded-2xl shadow-sm text-center font-sans space-y-4">
+      <div className={`max-w-lg mx-auto my-12 p-6 bg-white border border-orange-200 rounded-2xl shadow-sm text-center font-sans space-y-4 ${styles.route}`}>
         <div className="w-12 h-12 rounded-full bg-orange-50 text-orange-700 flex items-center justify-center mx-auto text-xl font-bold">
           !
         </div>
         <h2 className="text-base font-bold text-slate-900">Request details unavailable</h2>
-        <p className="text-xs text-slate-600 leading-relaxed">
+        <p className="text-sm text-slate-600 leading-relaxed">
           {systemError || 'These request details are no longer available.'}
         </p>
         <Link
@@ -493,7 +372,7 @@ export default function NewPurchaseRequestPage() {
     );
   }
 
-  const modeTitle = returnedRequestId ? 'Correct returned request' : sourceDeclineId ? 'New request from declined record' : 'REQUITION AND ISSUE VOUCHER';
+  const modeTitle = returnedRequestId ? 'Correct returned request' : sourceDeclineId ? 'New request from declined record' : 'Requisition and Issue Voucher';
   const submitLabel = returnedRequestId ? 'Resubmit corrected request' : 'Submit purchase request';
   const nextStep = returnedRequestId
     ? 'Your corrections update this request and return it to the Business Office for review.'
@@ -502,14 +381,14 @@ export default function NewPurchaseRequestPage() {
     : 'Your request goes to the Business Office for review and recording.';
 
   return (
-    <main className={`requester-workspace mx-auto w-full text-slate-900 ${styles.page}`}>
+    <main className={`requester-workspace mx-auto w-full text-slate-900 ${styles.route} ${styles.page}`}>
       <RequesterPageHeader waveBackground title={modeTitle} description={returnedRequestId ? 'Use the evaluator’s feedback to revise your saved details, then resubmit the same request.' : sourceDeclineId ? 'Review the saved details and feedback before creating a new request.' : 'Tell us what your department needs and why. You can check your details before submitting.'} department={`${activeUser.departmentName} (${activeUser.departmentCode})`} action={<TrackRequestsLink />} />
 
       {draftsEnabled && <details ref={supportToolsRef} className={styles.tools} onToggle={rememberSupportToggle}>
         <summary title="Drafts & templates"><span aria-hidden="true" className={styles.toolsToggle}><Plus className="size-4" /></span><span className={styles.toolsLabel}>Drafts ({drafts.loading ? '…' : `${drafts.drafts.length}${drafts.nextPage !== null ? '+' : ''}`}) · Templates ({templateInventory.loading ? '…' : `${templateInventory.count}${templateInventory.hasMore ? '+' : ''}`})</span><span role="status" className={styles.draftStatus} title={drafts.active ? `Last saved ${new Date(drafts.active.updatedAt).toLocaleString('en-PH')}` : undefined}>{drafts.loading ? 'Loading…' : drafts.dirty ? 'Unsaved changes' : drafts.active ? 'Draft saved' : 'Not yet saved'}</span></summary>
         <div className={styles.support}>
-        <RequestDraftWorkspace drafts={drafts} disabled={isPending || uploadingFile || templateBusy} onAttention={revealSupportTools} />
-        <RequestTemplates payload={{ items: items.map(({ category, specs, quantity }) => ({ category, specs, quantity })), justification, isDirectPoBypass, adminProofFilePath, attachedFileName, attachedFileSize, attachedFileIsImage }} disabled={isPending || uploadingFile || drafts.busy || drafts.loading || drafts.unavailable || !!drafts.pendingOpen || !!drafts.pendingRemove} onUse={drafts.requestTemplate} onBusyChange={setTemplateBusy} onAttention={revealSupportTools} onInventoryChange={setTemplateInventory} />
+        <RequestDraftWorkspace drafts={drafts} disabled={isPending || templateBusy} onAttention={revealSupportTools} />
+        <RequestTemplates payload={requestPayload} disabled={isPending || drafts.busy || drafts.loading || drafts.unavailable || !!drafts.pendingOpen || !!drafts.pendingRemove} onUse={drafts.requestTemplate} onBusyChange={setTemplateBusy} onAttention={revealSupportTools} onInventoryChange={setTemplateInventory} />
         </div>
       </details>}
 
@@ -520,8 +399,7 @@ export default function NewPurchaseRequestPage() {
           <div className="min-w-0 flex-1"><p className="font-semibold">Please review your request</p><p className="break-words">{systemError}</p>
             {fieldErrors && <ul className="mt-2 space-y-1">
               {fieldErrors.justification?._errors?.map((message) => <li key={message}><a className="underline underline-offset-2" href="#justification">Reason for the request: {message}</a></li>)}
-              {fieldErrors.adminProofFilePath?._errors?.map((message) => <li key={message}><a className="underline underline-offset-2" href="#memo-upload">Approval document: {message}</a></li>)}
-              {items.map((item, index) => { const errors = itemValidationMessages(fieldErrors.items, index); return errors.length > 0 ? <li key={item.id}><a className="underline underline-offset-2" href={`#${item.id}-specs`}>Item {index + 1}: {errors.join(' ')}</a></li> : null; })}
+              {items.map((item, index) => { const errors = itemValidationMessages(fieldErrors.items, index); return errors.length > 0 ? <li key={item.id}><a className="underline underline-offset-2" href={`#${item.id}-${itemValidationMessage(fieldErrors.items, index, 'itemName') ? 'name' : 'quantity'}`}>Item {index + 1}: {errors.join(' ')}</a></li> : null; })}
             </ul>}
           </div>
           <button type="button" onClick={() => setSystemError(null)} aria-label="Dismiss request error" className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-rose-100"><X className="size-5" aria-hidden="true" /></button>
@@ -534,10 +412,21 @@ export default function NewPurchaseRequestPage() {
             <MessageSquareText className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold">{returnedRequestId ? 'What needs to change' : 'Feedback on the original request'}</h2>
+              {adminFeedback && <>
+                <h3 className="mt-3 text-sm font-semibold">Original Admin Office feedback</h3>
+                <p className="whitespace-pre-wrap break-words">{adminFeedback.remarks?.replace(/^Admin Execution Node .*?Reason: /, '')}</p>
+                <time className="text-xs" dateTime={adminFeedback.createdAt}>{new Date(adminFeedback.createdAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })}</time>
+                <h3 className="mt-3 text-sm font-semibold">Business Office instructions</h3>
+              </>}
               <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 [overflow-wrap:anywhere]">{evaluatorFeedback?.remarks || 'No specific decision note was provided.'}</p>
-              {evaluatorFeedback && <p className="mt-3 text-xs leading-5 text-slate-700">{evaluatorFeedback.actor.role.replace(/_/g, ' ')} · {new Date(evaluatorFeedback.createdAt).toLocaleDateString('en-PH')}</p>}
+              {evaluatorFeedback && <p className="mt-3 text-xs leading-5 text-slate-700">{evaluatorFeedback.actor.role.replace(/_/g, ' ')} · {new Date(evaluatorFeedback.createdAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' })}</p>}
               <p className="mt-3 text-sm font-medium leading-6">{nextStep}</p>
               <p className="mt-1 break-all font-mono text-xs text-slate-600">Original reference: {returnedRequestId || sourceDeclineId}</p>
+              {originalContext && <div className="mt-2 text-sm text-slate-800">
+                <p>Original request · {originalContext.fastTrack ? 'Fast-track' : 'Standard'}</p>
+                {originalContext.proof && <a href={originalContext.proof} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">View original approval document</a>}
+                {sourceDeclineId && <p>The new request starts a separate review. Previous approvals do not carry over.</p>}
+              </div>}
             </div>
           </div>
         </section>
@@ -554,15 +443,9 @@ export default function NewPurchaseRequestPage() {
                 return (
                   <fieldset key={item.id} className={`min-w-0 rounded-lg border border-slate-200 bg-slate-50/60 ${styles.item}`}>
                     <legend className="px-1 text-sm font-semibold text-slate-700">Item {index + 1}</legend>
-                    <div className="mb-4 flex items-center justify-between gap-3">
-                      <span className="text-xs text-slate-600">Item details</span>
-                      <button type="button" onClick={() => removeItemRow(item.id)} disabled={items.length === 1} aria-label={`Remove item ${index + 1}`} title={items.length === 1 ? 'Keep at least one item in your request' : 'Remove this item'} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-rose-800 hover:bg-rose-50 disabled:cursor-not-allowed disabled:text-slate-500"><Trash2 className="size-4" aria-hidden="true" />Remove</button>
-                    </div>
                     <div className={`min-w-0 ${styles.itemGrid}`}>
-                      <div className="min-w-0">
-                        <label htmlFor={`${item.id}-category`} className="mb-2 block text-sm font-medium text-slate-800">Category</label>
-                        <select id={`${item.id}-category`} value={item.category} onChange={(e) => handleItemChange(item.id, 'category', e.target.value)} className={requesterFieldClass}>{ITEM_CATEGORIES.map((cat) => <option key={cat} value={cat}>{cat}</option>)}</select>
-                      </div>
+                      <ItemCategory item={item} update={patch => setItems(rows =>
+                        rows.map(row => row.id === item.id ? { ...row, ...patch } : row))} />
                       <div className="min-w-0">
                         <label htmlFor={`${item.id}-quantity`} className="mb-2 block text-sm font-medium text-slate-800">Quantity <span className="text-rose-700">*</span></label>
                         <div className={`overflow-hidden rounded-lg border border-slate-300 bg-white focus-within:ring-2 focus-within:ring-emerald-700/15 ${styles.quantity}`}>
@@ -571,9 +454,18 @@ export default function NewPurchaseRequestPage() {
                           <button type="button" onClick={() => adjustQuantity(item.id, 1)} aria-label={`Increase quantity for item ${index + 1}`} className="grid h-full w-11 shrink-0 place-items-center text-slate-700 hover:bg-slate-100"><Plus className="size-4" aria-hidden="true" /></button>
                         </div>
                       </div>
-                      <div className="min-w-0 xl:col-span-2">
-                        <label htmlFor={`${item.id}-specs`} className="mb-2 block text-sm font-medium text-slate-800">{item.category === 'Other / Custom Item' ? 'Item name and specifications' : 'Specifications and details'}{item.category === 'Other / Custom Item' ? <span className="text-rose-700"> *</span> : <span className="ml-1 text-xs font-normal text-slate-600"> (optional)</span>}</label>
-                        <textarea id={`${item.id}-specs`} required={item.category === 'Other / Custom Item'} rows={2} placeholder={item.category === 'Other / Custom Item' ? 'Describe the item, including its name, brand, or model…' : 'For example, 27-inch IPS monitor, 1080p, with HDMI input'} value={item.specs} onChange={(e) => handleItemChange(item.id, 'specs', e.target.value)} aria-invalid={Boolean(nameError)} aria-describedby={errors.length ? `${item.id}-error` : undefined} className={`${requesterFieldClass} scroll-mt-36 resize-y`} />
+                      <button type="button" onClick={() => removeItemRow(item.id)} disabled={items.length === 1} aria-label={`Remove item ${index + 1}`} title={items.length === 1 ? 'Keep at least one item in your request' : 'Remove this item'} className="inline-flex min-h-11 self-end justify-self-end items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-rose-800 hover:bg-rose-50 disabled:cursor-not-allowed disabled:text-slate-500"><Trash2 className="size-4" aria-hidden="true" />Remove</button>
+                      <div className="col-span-full min-w-0">
+                        <label htmlFor={item.id + '-name'} className="mb-2 block text-sm font-medium text-slate-800">Item name *</label>
+                        <textarea rows={1} id={item.id + '-name'} required placeholder="Wireless mouse" value={item.name}
+                          onChange={e => handleItemChange(item.id, 'name', e.target.value)}
+                          aria-invalid={Boolean(nameError)} aria-describedby={errors.length ? item.id + '-error' : undefined}
+                          className={requesterFieldClass + ' scroll-mt-36 resize-y'} />
+                      </div>
+                      <div className="min-w-0">
+                        <label htmlFor={item.id + '-specs'} className="mb-2 block text-sm font-medium text-slate-800">Specifications <span className="text-xs font-normal text-slate-600">(optional)</span></label>
+                        <textarea id={item.id + '-specs'} rows={2} placeholder="Bluetooth, rechargeable, 1600 DPI" value={item.specs}
+                          onChange={e => handleItemChange(item.id, 'specs', e.target.value)} className={requesterFieldClass + ' scroll-mt-36 resize-y'} />
                       </div>
                     </div>
                     <RequesterFieldError id={`${item.id}-error`} message={errors.join(' ')} />
@@ -591,60 +483,23 @@ export default function NewPurchaseRequestPage() {
             <RequesterFieldError id="justification-error" message={fieldErrors?.justification?._errors?.[0]} />
           </RequesterSection>
 
-          <RequesterSection id="approval-document" number="3" title="Approval document" description="Choose the option that matches the approval documents you already have.">
-            <fieldset className="space-y-3">
-              <legend className="sr-only">Request protocol</legend>
-              <label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-4 ${!isDirectPoBypass ? 'border-emerald-700 bg-emerald-50/50' : 'border-slate-200'}`}>
-                <input type="radio" name="filingProtocol" value="standard" checked={!isDirectPoBypass} onChange={() => { setIsDirectPoBypass(false); clearMemoAttachment(); }} className="mt-1 size-4 shrink-0 accent-emerald-800" />
-                <span className="min-w-0"><span className="block text-sm font-semibold text-slate-900">Standard department request</span><span className="mt-1 block text-sm leading-6 text-slate-600">Reviewed by the Business Office and Administration before purchase order preparation.</span></span>
-              </label>
-              <label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-4 ${isDirectPoBypass ? 'border-emerald-700 bg-emerald-50/50' : 'border-slate-200'}`}>
-                <input type="radio" name="filingProtocol" value="bypass" checked={isDirectPoBypass} onChange={() => setIsDirectPoBypass(true)} className="mt-1 size-4 shrink-0 accent-emerald-800" />
-                <span className="min-w-0"><span className="block text-sm font-semibold text-slate-900">Executive pre-approved memo</span><span className="mt-1 block text-sm leading-6 text-slate-600">Attach your signed executive approval letter. The request still goes to the Business Office for recording and review.</span></span>
-              </label>
-            </fieldset>
-
-            {isDirectPoBypass && (
-              <div id="memo-upload" tabIndex={-1} className="mt-5 scroll-mt-36 border-t border-slate-200 pt-5">
-                <p className="text-sm font-semibold text-slate-800">Signed approval document <span className="text-rose-700">*</span></p>
-                <p id="memo-file-help" className="mt-1 text-xs leading-5 text-slate-600">Choose a PDF, PNG, JPG, or WEBP copy of the signed document.</p>
-                <input ref={memoFileInputRef} type="file" accept="application/pdf,image/png,image/jpeg,image/webp" capture="environment" onChange={handleProofFileUpload} className="sr-only" id="memo-file-input" aria-label="Signed executive approval document" aria-describedby={`memo-file-help${fieldErrors?.adminProofFilePath?._errors?.length ? ' memo-file-error' : ''}`} aria-invalid={Boolean(fieldErrors?.adminProofFilePath?._errors?.length)} />
-                <div className="mt-3 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4">
-                  {attachedFileName || adminProofFilePath ? (
-                    <div className="space-y-4">
-                      {attachedFileIsImage && memoPreviewUrl && <Image src={memoPreviewUrl} alt={`Preview of ${attachedFileName || 'the signed document'}`} width={1200} height={800} unoptimized className="max-h-64 w-auto max-w-full rounded-lg object-contain" />}
-                      <div className="flex min-w-0 items-start gap-3">
-                        {attachedFileIsImage ? <ImageIcon className="mt-1 size-5 shrink-0 text-emerald-800" aria-hidden="true" /> : <FileText className="mt-1 size-5 shrink-0 text-emerald-800" aria-hidden="true" />}
-                        <div className="min-w-0"><p className="break-words text-sm font-medium text-slate-900 [overflow-wrap:anywhere]">{attachedFileName || 'Signed approval document'}</p><p role="status" className="mt-1 text-xs text-slate-600">{uploadingFile ? 'Uploading document…' : `Document attached${formatFileSize(attachedFileSize) ? ` · ${formatFileSize(attachedFileSize)}` : ''}`}</p></div>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {(memoPreviewUrl || adminProofFilePath) && !uploadingFile && <a href={memoPreviewUrl || adminProofFilePath} target="_blank" rel="noreferrer" className={requesterSecondaryClass}>View document<ExternalLink className="size-4" aria-hidden="true" /><span className="sr-only">(opens in a new tab)</span></a>}
-                        <button type="button" onClick={() => memoFileInputRef.current?.click()} disabled={uploadingFile} className={requesterSecondaryClass}>Replace</button>
-                        <button type="button" onClick={clearMemoAttachment} disabled={uploadingFile} className={`${requesterSecondaryClass} text-rose-800`}>Remove</button>
-                      </div>
-                    </div>
-                  ) : <div className="space-y-2"><button type="button" onClick={() => memoFileInputRef.current?.click()} disabled={uploadingFile} className={requesterSecondaryClass}><Upload className="size-4" aria-hidden="true" />{uploadingFile ? 'Uploading…' : 'Choose file or take photo'}</button><p className="text-xs leading-5 text-slate-600">Your uploaded document stays attached when you submit.</p></div>}
-                </div>
-                <RequesterFieldError id="memo-file-error" message={fieldErrors?.adminProofFilePath?._errors?.[0]} />
-              </div>
-            )}
-          </RequesterSection>
         </fieldset>
 
         <aside aria-labelledby="request-summary-title" className={`min-w-0 ${styles.summary}`}>
-          <div className={`rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6 ${styles.summaryCard}`}>
+          <div className={`rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6`}>
             <div className={styles.summaryBody}>
             <div className="flex items-center gap-2"><ClipboardCheck className="size-5 text-emerald-800" aria-hidden="true" /><h2 id="request-summary-title" className="text-base font-semibold text-slate-950">Request summary</h2></div>
-            <p className="mt-2 text-sm leading-6 text-slate-600">Check your items and approval details before submitting.</p>
             <dl className="mt-5 grid grid-cols-2 gap-4 border-y border-slate-200 py-4"><div><dt className="text-xs text-slate-600">Line items</dt><dd className="mt-1 text-2xl font-semibold tabular-nums text-slate-900">{items.length}</dd></div><div><dt className="text-xs text-slate-600">Total units</dt><dd className="mt-1 text-2xl font-semibold tabular-nums text-slate-900">{totalPhysicalUnits}</dd></div></dl>
-            <ul className="mt-4 max-h-64 space-y-3 overflow-y-auto pr-1" aria-label="Items in your request">{items.map((item, index) => <li key={item.id} className="flex items-start gap-3 text-sm leading-5"><span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]"><span className="block font-medium text-slate-800">{item.category === 'Other / Custom Item' ? item.specs || `Item ${index + 1}` : item.category}</span>{item.category !== 'Other / Custom Item' && item.specs && <span className="mt-1 block text-xs leading-5 text-slate-600">{item.specs}</span>}</span><span className="shrink-0 font-semibold tabular-nums text-slate-700">× {item.quantity}</span></li>)}</ul>
-            <div className="mt-5 border-t border-slate-200 pt-4"><p className="text-xs font-medium text-slate-600">Request type</p><p className="mt-1 text-sm font-medium text-slate-900">{isDirectPoBypass ? 'Executive pre-approved memo' : 'Standard department request'}</p>{isDirectPoBypass && <p className={`mt-2 flex items-center gap-2 text-xs ${adminProofFilePath ? 'text-emerald-800' : 'text-amber-900'}`}>{adminProofFilePath ? <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" /> : <CircleAlert className="size-4 shrink-0" aria-hidden="true" />}{uploadingFile ? 'Document upload in progress' : adminProofFilePath ? 'Approval document attached' : 'Approval document required'}</p>}</div>
+            <details className={styles.summaryItems}>
+              <summary className="cursor-pointer font-medium text-slate-700">Review requested items</summary>
+              <ul className="space-y-2 pb-2" aria-label="Items in your request">{items.map((item, index) => <li key={item.id} className="flex items-start gap-3 text-sm leading-5"><span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]"><span className="block font-medium text-slate-800">{item.name || 'Item ' + (index + 1)}</span><span className="block text-xs text-slate-600">{item.editingCategory !== undefined ? 'Category pending confirmation' : item.customCategory || item.category}</span>{item.specs && <span className="mt-1 block text-xs leading-5 text-slate-600">{item.specs}</span>}</span><span className="shrink-0 font-semibold tabular-nums text-slate-700">× {item.quantity}</span></li>)}</ul>
+            </details>
             <div className="mt-5 rounded-lg bg-emerald-50 p-3.5"><h3 className="text-sm font-semibold text-emerald-950">What happens next</h3><p className="mt-1 text-sm leading-6 text-emerald-900">{nextStep}</p></div>
             <details className="mt-4 text-sm"><summary className="cursor-pointer py-2 font-medium text-slate-700">About the review process</summary><ol className="mt-2 space-y-3 border-l border-slate-200 pl-4 text-sm leading-6 text-slate-600"><li><strong className="font-medium text-slate-900">Requesting Office</strong><br />Specifications and justification are submitted.</li><li><strong className="font-medium text-slate-900">Business Office</strong><br />Item necessity and budget are checked.</li><li><strong className="font-medium text-slate-900">Administration</strong><br />Executive authorization is recorded.</li><li><strong className="font-medium text-slate-900">Purchasing and Receiving</strong><br />Purchase order, financial release, and receiving are recorded.</li></ol></details>
             </div>
             <div className={`mt-5 hidden shrink-0 space-y-2 border-t border-slate-200 pt-5 lg:block ${styles.summaryActions}`}>
-              {draftsEnabled && <DraftSaveButton drafts={drafts} disabled={isPending || uploadingFile || templateBusy} className="w-full" />}
-              <button type="submit" disabled={isPending || uploadingFile || templateBusy || (draftsEnabled && (drafts.busy || drafts.loading || drafts.unavailable))} className={`${requesterPrimaryClass} w-full`}>{isPending && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}{isPending ? returnedRequestId ? 'Resubmitting…' : 'Submitting…' : submitLabel}</button>
+              {draftsEnabled && <DraftSaveButton drafts={drafts} disabled={isPending || templateBusy} className="w-full" />}
+              <button type="submit" disabled={isPending || templateBusy || (draftsEnabled && (drafts.busy || drafts.loading || drafts.unavailable))} className={`${requesterPrimaryClass} w-full`}>{isPending && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}{isPending ? returnedRequestId ? 'Resubmitting…' : 'Submitting…' : submitLabel}</button>
               {returnedRequestId || sourceDeclineId ? <button type="button" onClick={discardCorrection} className={`${requesterSecondaryClass} w-full text-rose-800`}>Discard changes and start new</button> : <Link href="/dashboard/pr/track" className={`${requesterSecondaryClass} w-full`}>Cancel and return to requests</Link>}
             </div>
           </div>
@@ -653,8 +508,8 @@ export default function NewPurchaseRequestPage() {
         <div className={`fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white lg:hidden ${styles.mobileActions}`}>
           <div className="mx-auto max-w-7xl"><p className="mb-2 text-xs text-slate-600">{items.length} {items.length === 1 ? 'item' : 'items'} · {totalPhysicalUnits} {totalPhysicalUnits === 1 ? 'unit' : 'units'}</p>
             <div className="flex flex-wrap gap-2">
-              {returnedRequestId || sourceDeclineId ? <button type="button" onClick={discardCorrection} className={`${requesterSecondaryClass} text-rose-800`}>Discard</button> : <DraftSaveButton drafts={drafts} disabled={isPending || uploadingFile || templateBusy} className="min-w-0 flex-1 px-2" />}
-              <button type="submit" disabled={isPending || uploadingFile || templateBusy || (draftsEnabled && (drafts.busy || drafts.loading || drafts.unavailable))} className={`${requesterPrimaryClass} min-w-0 flex-1 px-3`}>{isPending && <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden="true" />}{isPending ? returnedRequestId ? 'Resubmitting…' : 'Submitting…' : returnedRequestId ? 'Resubmit request' : 'Submit request'}</button>
+              {returnedRequestId || sourceDeclineId ? <button type="button" onClick={discardCorrection} className={`${requesterSecondaryClass} text-rose-800`}>Discard</button> : <DraftSaveButton drafts={drafts} disabled={isPending || templateBusy} className="min-w-0 flex-1 px-2" />}
+              <button type="submit" disabled={isPending || templateBusy || (draftsEnabled && (drafts.busy || drafts.loading || drafts.unavailable))} className={`${requesterPrimaryClass} min-w-0 flex-1 px-3`}>{isPending && <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden="true" />}{isPending ? returnedRequestId ? 'Resubmitting…' : 'Submitting…' : returnedRequestId ? 'Resubmit request' : 'Submit request'}</button>
             </div>
             {!returnedRequestId && !sourceDeclineId && <Link href="/dashboard/pr/track" className="mt-1 block py-1 text-center text-xs font-medium text-slate-600 underline underline-offset-2">Cancel and return to requests</Link>}
           </div>
