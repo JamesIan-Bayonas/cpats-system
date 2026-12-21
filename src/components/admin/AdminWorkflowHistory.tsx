@@ -1,5 +1,7 @@
 'use client';
 
+import { revisionLabel } from '../../shared/revision-label';
+
 import { useId, useState } from 'react';
 import { ChevronDown, CheckCircle2 } from 'lucide-react';
 import { PRStatus, Role } from '@prisma/client';
@@ -39,7 +41,7 @@ export function AdminWorkflowHistory({ logs, embedded = false, highlightedLogId,
           const latest = number === events.length;
           const label = events.length === 1 ? 'First and latest recorded event' : latest ? 'Latest recorded event' : number === 1 ? 'First recorded event' : 'Recorded event';
           const tone = latest && log.newState === PRStatus.Declined ? 'border-rose-200 bg-rose-50'
-            : latest && log.newState === PRStatus.Returned_for_Correction ? 'border-amber-200 bg-amber-50'
+            : latest && (log.newState === PRStatus.Returned_for_Correction || log.newState === PRStatus.Pending_Business_Revision) ? 'border-amber-200 bg-amber-50'
             : latest ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-slate-50';
           return <li key={log.id || number} id={log.id ? 'admin-event-' + log.id : undefined} tabIndex={-1} className={'admin-history-event relative min-w-0 pl-6 sm:pl-8 ' + (log.id && log.id === highlightedLogId ? 'rounded-lg ring-2 ring-emerald-600 ring-offset-2' : '')}>
             <span aria-hidden="true" className="admin-event-number absolute top-4 grid size-8 place-items-center rounded-full border border-slate-300 bg-white text-xs font-semibold tabular-nums text-slate-800">{number}</span>
@@ -47,6 +49,7 @@ export function AdminWorkflowHistory({ logs, embedded = false, highlightedLogId,
               <p className="text-xs font-semibold text-slate-600">Event {number} of {events.length} · {label}</p>
               <p className="mt-2 break-words text-sm font-semibold text-slate-900">{log.previousState ? log.previousState.replace(/_/g, ' ') + ' → ' : ''}{log.newState.replace(/_/g, ' ')}</p>
               {log.id && log.id === highlightedLogId && <p className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-emerald-800"><CheckCircle2 className="size-4" aria-hidden="true" />{log.id === notificationLogId ? 'Notification event' : 'Return feedback'}</p>}
+              {revisionLabel(log) && <p className="mt-1 text-sm font-medium">{revisionLabel(log)}</p>}
               {log.remarks && <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700 [overflow-wrap:anywhere]">{log.remarks}</p>}
               <p className="mt-3 break-words text-xs leading-5 text-slate-600 [overflow-wrap:anywhere]">{log.actor.role.replace(/_/g, ' ')} · {log.actor.email} · <time dateTime={log.createdAt}>{new Date(log.createdAt).toLocaleString()}</time></p>
             </div>

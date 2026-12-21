@@ -1,30 +1,26 @@
 import { PRStatus, Role } from '@prisma/client';
 import type { AdminWorkflowEvent } from './AdminWorkflowHistory';
-import { BusinessVerificationDetails } from '../business/BusinessVerificationDetails';
 
-export interface AdminContextEvent extends AdminWorkflowEvent {
-  businessNecessityVerified?: boolean | null;
-  businessBudgetAvailable?: boolean | null;
-}
+export type AdminContextEvent = AdminWorkflowEvent;
 
 function office(event: AdminContextEvent) {
   return event.actor.role.replace(/_/g, ' ');
 }
 function outcome(event: AdminContextEvent) {
   return event.newState === PRStatus.Approved_Awaiting_PO || event.newState === PRStatus.Pending_Admin_Approval ? 'Approved'
+    : event.newState === PRStatus.Pending_Business_Revision ? 'Returned to Business Office'
     : event.newState === PRStatus.Returned_for_Correction ? 'Returned for correction'
     : event.newState.replace(/_/g, ' ');
 }
 function isReview(event: AdminContextEvent) {
   return event.actor.role === Role.Admin_Office && event.previousState === PRStatus.Pending_Admin_Approval &&
-    [PRStatus.Approved_Awaiting_PO, PRStatus.Returned_for_Correction, PRStatus.Declined].some(state => state === event.newState)
+    [PRStatus.Approved_Awaiting_PO, PRStatus.Pending_Business_Revision, PRStatus.Returned_for_Correction, PRStatus.Declined].some(state => state === event.newState)
     || event.actor.role === Role.Business_Office &&
     [PRStatus.Pending_Admin_Approval, PRStatus.Returned_for_Correction, PRStatus.Declined].some(state => state === event.newState);
 }
 function SavedDetails({ event }: { event: AdminContextEvent }) {
   return <>
     <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 [overflow-wrap:anywhere]">{event.remarks || 'No decision note was recorded.'}</p>
-    {event.actor.role === Role.Business_Office && <BusinessVerificationDetails decision={event} />}
     <p className="mt-4 break-words border-t border-current/15 pt-3 text-xs leading-5 [overflow-wrap:anywhere]">{event.actor.email} · <time dateTime={event.createdAt}>{new Date(event.createdAt).toLocaleString()}</time></p>
   </>;
 }
@@ -47,6 +43,7 @@ export function AdminDecisionContext({ status, logs = [] }: { status: PRStatus; 
         <p className="mt-2 text-sm font-semibold">{mergedReview ? 'Latest saved decision' : 'Latest saved update'}: {outcome(latest)} — {office(latest)}</p>
         {latest.newState !== status && <p className="mt-2 text-sm leading-6">The saved event above is historical context. The current request status remains authoritative.</p>}
         {status === PRStatus.Declined && <p className="mt-2 text-sm leading-6">This decline is final for this request. Reusing its details creates a separate request and does not change this decision.</p>}
+        {status === PRStatus.Pending_Business_Revision && <p className="mt-2 text-sm leading-6">Business Office is reviewing this return.</p>}
         {status === PRStatus.Returned_for_Correction && <p className="mt-2 text-sm leading-6">This request was returned for correction. Earlier approvals do not replace the current returned status.</p>}
         <SavedDetails event={latest} />
       </>}

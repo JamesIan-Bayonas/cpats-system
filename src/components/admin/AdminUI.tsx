@@ -7,6 +7,7 @@ import { matchesQueueFilters } from '@/shared/queue-insights';
 import type { QueueTask } from '@/components/ui/WorkflowUI';
 import { adminReviewPage } from '@/shared/admin-presentation';
 import './admin-review-workspace.css';
+import '@/components/ui/requisition-review-theme.css';
 import { ReviewPreviewCard, useReviewViewport } from '@/components/ui/ReviewPresentation';
 import '@/components/ui/review-workspace.css';
 import { PRStatus } from '@prisma/client';
@@ -24,11 +25,11 @@ export function PageShell({ children }: { children: React.ReactNode }) {
     measure();
     return () => observer.disconnect();
   }, []);
-  return <main ref={page} className="requester-workspace admin-portal-workspace admin-approval-page mx-auto w-full text-slate-900">{children}</main>;
+  return <main ref={page} className="requester-workspace admin-portal-workspace admin-approval-page requisition-review-theme mx-auto w-full text-slate-900">{children}</main>;
 }
 
-export function StageHeader({ title, description, meta }: {
-  eyebrow?: string; title: string; description?: string;
+export function StageHeader({ title, description, meta, action }: {
+  eyebrow?: string; title: string; description?: string; action?: React.ReactNode;
   meta?: { label: string; value: string };
 }) {
   return (
@@ -36,11 +37,12 @@ export function StageHeader({ title, description, meta }: {
       <p className="mb-1 flex items-center gap-2 text-xs font-medium text-emerald-800">
         <Building2 className="size-4 shrink-0" aria-hidden="true" />Admin Office
       </p>
-      <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0 max-w-2xl">
           <h1 className="admin-page-title font-semibold tracking-tight text-slate-950">{title}</h1>
           {description && <p className="mt-1 text-sm leading-6 text-slate-600">{description}</p>}
         </div>
+        {action}
         {meta && <dl className="min-w-0 sm:max-w-64 sm:text-right">
           <dt className="text-xs text-slate-600">{meta.label}</dt>
           <dd className="mt-1 break-words text-sm font-medium text-slate-800 [overflow-wrap:anywhere]">{meta.value}</dd>
@@ -107,10 +109,10 @@ export function AdminSection({ title, description, children, id }: {
   </section>;
 }
 
-export function ReviewWorkspace({ queueTitle, tasks, loading, emptyMessage, selectedId, onSelect, toolbar,
+export function ReviewWorkspace({ queueTitle, tasks, loading, emptyMessage, selectedId, onSelect, toolbar, queueViews,
   selectedTaskLabel = 'Reviewing selected transaction', viewKey = queueTitle, children,
 }: {
-  toolbar?: React.ReactNode; queueTitle: string; tasks: (QueueTask & { decisionStatus?: PRStatus; officeCode?: string; dateTime?: string })[]; loading: boolean; emptyMessage: string; selectedId: string;
+  toolbar?: React.ReactNode; queueViews?: React.ReactNode; queueTitle: string; tasks: (QueueTask & { decisionStatus?: PRStatus; officeCode?: string; dateTime?: string; reviewCue?: string; category?: string; savedName?: string })[]; loading: boolean; emptyMessage: string; selectedId: string;
   onSelect: (id: string) => void; selectionLabel?: string; selectedTaskLabel?: string; viewKey?: string; children: React.ReactNode;
 }) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -128,7 +130,7 @@ export function ReviewWorkspace({ queueTitle, tasks, loading, emptyMessage, sele
   const filteredTasks = useMemo(() => tasks.filter(task => {
     if (!matchesQueueFilters(task, filters)) return false;
     const q = searchQuery.toLowerCase().trim();
-    return !q || task.title.toLowerCase().includes(q) || task.subtitle.toLowerCase().includes(q) || task.id.toLowerCase().includes(q) || !!task.department?.toLowerCase().includes(q) || !!task.justificationPreview?.toLowerCase().includes(q);
+    return !q || task.title.toLowerCase().includes(q) || !!task.savedName?.toLowerCase().includes(q) || task.subtitle.toLowerCase().includes(q) || task.id.toLowerCase().includes(q) || !!task.department?.toLowerCase().includes(q) || !!task.justificationPreview?.toLowerCase().includes(q);
   }), [tasks, filters, searchQuery]);
   const pagination = adminReviewPage(filteredTasks, pageState.view === viewKey ? pageState.page : 1, pageSize);
   const setPage = (page: number) => setPageState({ view: viewKey, page });
@@ -192,7 +194,7 @@ export function ReviewWorkspace({ queueTitle, tasks, loading, emptyMessage, sele
   }
   const pagerButton = 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 focus-visible:outline-2 focus-visible:outline-emerald-700 disabled:opacity-40';
   return <section ref={workspaceRef} aria-label="Admin Office review workspace" data-mobile-view={selectedId && !queueExpanded ? 'detail' : 'queue'} className="admin-review-workspace grid min-w-0 items-start">
-        <div className="admin-portal-list-tools">
+        <div className="admin-portal-list-tools">{queueViews}
         <div className="relative min-w-0 flex-1"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-600" aria-hidden="true" /><input type="search" aria-label={'Search ' + queueTitle} placeholder="Search items, office, or reference" value={searchQuery} onChange={event => { setSearchQuery(event.target.value); setPage(1); }} className={inputClass() + ' pl-9 pr-12'} />{searchQuery && <button type="button" aria-label="Clear queue search" onClick={() => { setSearchQuery(''); setPage(1); }} className="absolute right-1 top-1/2 grid size-11 -translate-y-1/2 place-items-center"><X className="size-4" aria-hidden="true" /></button>}</div>
           {toolbar}
 
@@ -204,7 +206,7 @@ export function ReviewWorkspace({ queueTitle, tasks, loading, emptyMessage, sele
       </div>
       <div id={queueId} className="admin-list-body flex min-h-0 flex-col">
         <div ref={scrollRef} tabIndex={0} role="region" aria-label={queueTitle + ' records'} className="admin-list-scroll min-h-0 max-h-96 overflow-y-auto overscroll-contain p-2">
-          {loading ? <p role="status" className="flex items-center gap-2 px-3 py-8 text-sm text-slate-600"><LoaderCircle className="size-4 animate-spin" aria-hidden="true" />Loading requests…</p> : !filteredTasks.length ? <div className="px-3 py-6 text-center"><ClipboardList className="mx-auto size-6 text-slate-500" aria-hidden="true" /><p className="mt-3 text-sm font-semibold">{filtersActive ? 'No matching records' : 'Queue clear'}</p><p className="mt-1 text-sm leading-6 text-slate-600">{filtersActive ? 'Adjust the filters or clear them to see the full queue.' : emptyMessage}</p></div> : <div className="space-y-1">{pagination.records.map(task => <ReviewPreviewCard key={task.id} task={task} selected={task.id === selectedId} onSelect={chooseTask} />)}</div>}
+          {loading ? <p role="status" className="flex items-center gap-2 px-3 py-8 text-sm text-slate-600"><LoaderCircle className="size-4 animate-spin" aria-hidden="true" />Loading requests…</p> : !filteredTasks.length ? <div className="px-3 py-6 text-center"><ClipboardList className="mx-auto size-6 text-slate-500" aria-hidden="true" /><p className="mt-3 text-sm font-semibold">{filtersActive ? 'No matching records' : 'Queue clear'}</p><p className="mt-1 text-sm leading-6 text-slate-600">{filtersActive ? 'Adjust the filters or clear them to see the full queue.' : emptyMessage}</p></div> : <div className="space-y-1">{pagination.records.map(task => <ReviewPreviewCard key={task.id} task={task} reviewCue={task.reviewCue} category={task.category} wrapTitle={Boolean(task.reviewCue || task.category)} selected={task.id === selectedId} onSelect={chooseTask} />)}</div>}
         </div>
         <div className="admin-list-pagination shrink-0 space-y-3 border-t border-slate-200 p-3"><label className="flex flex-wrap items-center gap-2 text-xs text-slate-600">Per page<select aria-label="Requests per page" value={pageSize} disabled={loading} onChange={event => { setPageSize(Number(event.target.value)); changePage(1); }} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3"><option value={10}>10</option><option value={25}>25</option></select></label><nav aria-label="Admin request pages" className="flex flex-wrap items-center justify-between gap-2 text-xs"><button type="button" disabled={loading || pagination.page === 1} onClick={() => changePage(pagination.page - 1)} className={pagerButton}>Previous</button><span aria-current="page">{pagination.page} / {pagination.totalPages}</span><button type="button" disabled={loading || pagination.page === pagination.totalPages} onClick={() => changePage(pagination.page + 1)} className={pagerButton}>Next</button></nav></div>
       </div>
@@ -220,13 +222,13 @@ export function DecisionButtonGroup({ value, onChange, approveLabel = 'Approve',
   return <div className="admin-decision-choices grid gap-2" role="group" aria-label="Decision selection">
     {([
       { value: 'APPROVE', label: approveLabel, icon: Check, selected: 'border-emerald-700 bg-emerald-50 text-emerald-950', description: 'Authorize purchase order preparation' },
-      { value: 'RETURN_FOR_CORRECTION', label: returnLabel, icon: Undo2, selected: 'border-amber-600 bg-amber-50 text-amber-950', description: 'Request changes from the office' },
+      { value: 'RETURN_FOR_CORRECTION', label: returnLabel, icon: Undo2, selected: 'border-amber-600 bg-amber-50 text-amber-950', description: 'Send feedback to Business Office' },
       { value: 'DECLINE', label: declineLabel, icon: X, selected: 'border-rose-700 bg-rose-50 text-rose-950', description: 'Close this request as declined' },
     ] as const).map((option) => <div key={option.value} className="min-w-0">
-      <button type="button" aria-pressed={value === option.value} aria-describedby={'admin-choice-' + option.value} onClick={() => onChange(option.value)} data-decision={option.value} className={`admin-decision-choice w-full rounded-lg border text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 ${value === option.value ? option.selected : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
+      <button type="button" aria-pressed={value === option.value} aria-describedby={'admin-choice-' + option.value} onClick={() => onChange(option.value)} data-review-decision data-decision={option.value} className={`admin-decision-choice w-full rounded-lg border text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 ${value === option.value ? option.selected : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
       <span className="flex items-center gap-2 text-sm font-semibold"><option.icon className="size-4 shrink-0" aria-hidden="true" />{option.label}</span>
       </button>
-      <p id={'admin-choice-' + option.value} className="mt-1 text-xs leading-5 text-slate-600">{option.description}</p>
+      <p id={'admin-choice-' + option.value} className="sr-only">{option.description}</p>
     </div>)}
   </div>;
 }
@@ -244,7 +246,7 @@ export function AdminEmptySelection({ kind }: { kind: 'request' | 'order' }) {
 }
 
 export function AdminFinalAction({ title, description, children }: {
-  title: string; description: string; children: React.ReactNode;
+  title: string; description?: string; children: React.ReactNode;
 }) {
   const bar = useRef<HTMLElement>(null);
   const descriptionId = useId();
@@ -261,10 +263,9 @@ export function AdminFinalAction({ title, description, children }: {
     observer.observe(element); measure();
     return () => { observer.disconnect(); form.style.removeProperty('--admin-action-height'); details?.style.removeProperty('--admin-action-height'); };
   }, []);
-  return <section ref={bar} aria-label="Admin Office decision actions" aria-describedby={descriptionId} className="admin-action-bar">
-    <div className="admin-action-context min-w-0"><h2 className="text-xs font-medium text-slate-600">Admin Office decision</h2><p className="text-sm font-semibold text-slate-950">{title}</p><p id={descriptionId} className="sr-only">{description}</p></div>
+  return <section ref={bar} aria-label="Admin Office decision actions" aria-describedby={description ? descriptionId : undefined} className="admin-action-bar">
+    <div className="admin-action-context min-w-0"><h2 className="text-xs font-medium text-slate-600">Admin Office decision</h2><p className="text-sm font-semibold text-slate-950">{title}</p>{description && <p id={descriptionId} className="sr-only">{description}</p>}</div>
     <div className="admin-action-buttons">
-      <button type="button" className="admin-jump-button rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50" onClick={() => { const decision = document.getElementById('admin-decision-controls'); decision?.scrollIntoView({ block: 'start' }); decision?.focus({ preventScroll: true }); }}>Go to decision</button>
       {children}
     </div>
   </section>;
