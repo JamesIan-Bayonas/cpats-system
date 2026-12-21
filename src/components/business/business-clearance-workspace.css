@@ -1,4 +1,46 @@
+.business-clearance-page > .business-page-introduction {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 12px;
+}
+.business-clearance-page > .business-page-introduction > .clearance-link {
+  justify-self: start;
+  margin-top: 8px;
+}
+@media (min-width: 48rem) {
+  .business-clearance-page > .business-page-introduction {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .business-clearance-page > .business-page-introduction > .clearance-link {
+    grid-area: 1 / 2 / 3 / 3;
+    align-self: start;
+    margin-top: 0;
+  }
+}
 .business-clearance-page .clearance-form input[type="radio"] { min-height: 0; padding-block: 0; }
+.business-clearance-page .clearance-link {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  min-height: var(--cpats-control-touch);
+  padding: var(--cpats-space-8) var(--cpats-space-12);
+  border-radius: var(--cpats-radius);
+  font-weight: 600;
+}
+.business-clearance-page .business-review-workspace { gap: var(--cpats-space-12); }
+.business-clearance-page .business-review-list > div:first-child { padding: var(--cpats-space-8) var(--cpats-space-12); }
+.business-clearance-page .business-review-list-body > .relative { margin-block: 8px 4px; }
+.business-clearance-page .business-queue-filters { margin-bottom: 0; }
+.business-clearance-page .business-queue-filters summary { line-height: 28px; }
+.business-clearance-page .business-review-list-scroll { padding-top: 4px; }
+.business-clearance-page .business-review-list-scroll > button[data-wrap-title] { min-height: 0; }
+.business-clearance-page .clearance-metadata > span { margin-top: 0; }
+.business-clearance-page .clearance-metadata > div { max-width: 100%; flex-wrap: nowrap; }
+.business-clearance-page .review-reference-button { flex: none; min-height: var(--cpats-control-touch); }
+@media (min-width: 64rem) and (pointer: fine) {
+  .business-clearance-page .business-queue-filters summary { min-height: 36px; }
+  .business-clearance-page .review-reference-button { min-height: 28px; }
+}
 .business-clearance-page .business-queue-subtitle { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 100%; }
 .business-clearance-page .clearance-form fieldset label { min-height: var(--business-control-height); padding: var(--cpats-space-12); }
 .business-clearance-page .clearance-form fieldset label span > span + span { margin-top: var(--cpats-space-4); }
@@ -26,19 +68,13 @@
 }
 
 .business-clearance-page .clearance-form :is(input, button, [tabindex]),
-.business-clearance-page .clearance-documents summary {
+.business-clearance-page #clearance-documents-heading {
   scroll-margin-block: var(--cpats-space-12);
 }
 
-.business-clearance-page :is(.business-copy-button, .review-record-header button) {
+.business-clearance-page .business-copy-button {
   min-width: var(--cpats-control-touch);
   min-height: var(--cpats-control-touch);
-}
-
-.business-clearance-page .review-record-header h2 {
-  display: block;
-  overflow: visible;
-  overflow-wrap: anywhere;
 }
 
 @media (max-width: 63.999rem) {

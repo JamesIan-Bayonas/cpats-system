@@ -5,6 +5,7 @@ import { Banknote, Copy, CreditCard } from 'lucide-react';
 import { ActionButton, BusinessSection, CheckItem, FieldError, FieldLabel, inputClass } from './BusinessUI';
 import type { PurchaseMethod } from '@prisma/client';
 import { PURCHASE_METHOD_LABELS } from '@/shared/purchase-method';
+import { clearanceDocumentsHeadingId } from '@/components/purchasing/PurchaseOrderDocuments';
 import './business-clearance-workspace.css';
 
 interface BillingItem { itemName: string; quantity: number; unitPrice: number }
@@ -54,9 +55,7 @@ export function BusinessClearanceForm({ selectedTask, selectedPO, itemSummary, p
     target?.focus({ preventScroll: true });
   };
   const openDocuments = () => {
-    const summary = document.getElementById('clearance-documents-summary');
-    if (summary?.parentElement instanceof HTMLDetailsElement) summary.parentElement.open = true;
-    focusSection('clearance-documents-summary');
+    focusSection(clearanceDocumentsHeadingId);
   };
   const [copyResult, setCopyResult] = React.useState<{ id: string; message: string } | null>(null);
   const copyReference = async () => {
@@ -185,12 +184,12 @@ export function BusinessClearanceForm({ selectedTask, selectedPO, itemSummary, p
           {isPending ? 'Authorizing…' : paymentType === 'CASH_CHECK' ? 'Record check-backed clearance' : 'Authorize credit clearance'}
         </ActionButton>
       </div>
-      <details className="rounded-lg border border-slate-200 bg-white px-4">
-        <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold">Request reason and reference</summary>
+      <section className="rounded-lg border border-slate-200 bg-white p-3">
+        <h3 className="mb-1 text-sm font-semibold">Request reason and reference</h3>
         <p className="whitespace-pre-wrap wrap-anywhere text-sm leading-6 text-slate-700">{selectedTask.justification}</p>
         <div className="business-reference-row mt-3"><span className="text-xs font-medium text-slate-600">Request reference</span><code className="min-w-0 select-all break-all text-xs text-slate-700">{selectedTask.id}</code><button type="button" aria-label="Copy reference" title="Copy reference" onClick={() => void copyReference()} className="business-copy-button rounded-lg border border-slate-300 bg-white"><Copy className="size-4" aria-hidden="true" /></button></div>
         <p role="status" className="text-xs leading-5 text-slate-600">{copyResult?.id === selectedTask.id ? copyResult.message : ''}</p>
-      </details>
+      </section>
     </form>
   );
 }

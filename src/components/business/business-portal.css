@@ -95,9 +95,12 @@ body:has(.business-portal-header) main.business-portal-workspace {
   body:has(.business-portal-header) main.business-portal-workspace .business-review-workspace[data-empty-queue="true"] .business-review-list-body { grid-template-columns: minmax(0, 1fr) auto; }
   body:has(.business-portal-header) main.business-portal-workspace .business-review-workspace[data-empty-queue="true"] .business-queue-filters { margin-block: var(--cpats-space-12); }
 }
-/* Fiscal Evaluation: match Admin control placement without changing Clearance. */
-body:has(.business-portal-header) main.business-portal-workspace.business-fiscal-polish {
+body:has(.business-portal-header) main.business-portal-workspace:is(.business-fiscal-polish, .business-clearance-page) {
+  padding-block: 12px;
   & > header.business-page-introduction { padding-block: 0; }
+  & > header.business-page-introduction > p { color: var(--color-emerald-800); }
+}
+body:has(.business-portal-header) main.business-portal-workspace.business-fiscal-polish {
   & > .business-records-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--cpats-space-8); padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
   & .business-records-toolbar > * { margin: 0; }
   & .business-records-toolbar > p { flex-basis: 100%; font-size: var(--cpats-type-12); line-height: 1.5; }

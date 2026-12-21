@@ -3,12 +3,13 @@
 
 'use client';
 
+import { clearanceTarget } from '@/shared/clearance-read';
 import { useUnsavedForm } from '@/components/ui/UnsavedChanges';
 import { SubmissionFeedback } from '@/components/ui/SubmissionFeedback';
 import { describeSubmissionIssue, SubmissionResponseError, type SubmissionIssue } from '@/shared/submission-feedback';
 import { actionFeedback, submissionFeedbackError } from '@/components/ui/action-feedback';
 
-import React, { useState, useEffect, useRef, useTransition } from 'react';
+import React, { useState, useEffect, useEffectEvent, useRef, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Role, PRStatus, type PaymentType, type PurchaseMethod } from '@prisma/client';
@@ -17,7 +18,9 @@ import { PageShell, StageHeader, Card, ErrorBanner, SuccessBanner, BusinessEmpty
 import { BusinessEvaluationWorkspace as ReviewWorkspace } from '@/components/business/BusinessEvaluationWorkspace';
 import { BusinessClearanceForm } from '@/components/business/BusinessClearanceForm';
 import { PurchaseOrderDocuments } from '@/components/purchasing/PurchaseOrderDocuments';
-import { ReviewRecordHeader } from '@/components/ui/ReviewPresentation';
+import { WaitingTime } from '@/components/ui/QueueFilters';
+import { ReviewReference } from '@/components/ui/ReviewReference';
+import { describeItem, summarizeItems } from '@/shared/requisition-item-presentation';
 import { ONLINE_PURCHASE_STAGE_LABELS, type OnlinePurchaseStage } from '@/shared/online-purchase';
 
 interface ZodSubErrors { _errors?: string[]; }
@@ -27,9 +30,10 @@ interface ZodFormErrors {
   checkNumber?: ZodSubErrors;
   items?: Record<string, unknown>;
 }
-interface PurchaseOrderSummary { id: string; poNumber: string; isCheckIssued: boolean; paymentType: PaymentType; purchaseMethod?: PurchaseMethod | null; onlinePurchase?: { stage: OnlinePurchaseStage } | null; }
+interface PurchaseOrderSummary { id: string; poNumber: string; isCheckIssued: boolean; paymentType: PaymentType; purchaseMethod?: PurchaseMethod | null; onlinePurchase?: { stage: OnlinePurchaseStage; revision: number; updatedAt?: string } | null; }
 interface BillingItemNode { itemName: string; quantity: number; unitPrice: number; }
 interface AwaitingCheckPRNode {
+  unreadVersion?: string | null;
   id: string;
   justification: string;
   status: PRStatus;
@@ -47,6 +51,14 @@ function deriveItemSummaryTitle(itemsPayload: unknown): string {
   const firstItemQty = items[0]?.quantity || 1;
   if (items.length === 1) return `${firstItemName} (x${firstItemQty})`;
   return `${firstItemName} (x${firstItemQty}) +${items.length - 1} more item${items.length - 1 > 1 ? 's' : ''}`;
+}
+
+function clearanceItemSpecification(itemName: string) {
+  const { category, savedName } = describeItem(itemName);
+  const repeatedCategory = `${category} — ${category} - `;
+  return category && savedName.startsWith(repeatedCategory)
+    ? savedName.slice(category.length + 3)
+    : savedName;
 }
 
 export default function ReleaseCheckPage() {
@@ -67,6 +79,9 @@ export default function ReleaseCheckPage() {
   const [systemError, setSystemError] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<ZodFormErrors | null>(null);
   const [transactionSuccess, setTransactionSuccess] = useState<string | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
+  const [opened, setOpened] = useState<{ requestId: string; version: string } | null>(null);
+  const [missingLink, setMissingLink] = useState(false);
   const notificationTargetHandled = useRef(false);
   const selectedTask = checkQueue.find((task) => task.purchaseOrders.some((po) => po.id === poId));
   const selectedPO = selectedTask?.purchaseOrders.find((po) => po.id === poId);
@@ -74,22 +89,53 @@ export default function ReleaseCheckPage() {
   const unpricedCredit = selectedPO?.purchaseMethod === 'SUPPLIER_CREDIT';
   const guard = useUnsavedForm(poId, { paymentType, checkNumber, billingItems, physicalCheckSigned, ledgerLogged }, { enabled: !userLoading && activeUser?.role === Role.Business_Office && !!poId, blocked: isPending && !!poId });
 
+  // Only acknowledge an intentional selection after its matching detail has rendered.
+  const acknowledgeSelection = useEffectEvent(() => {
+    if (!opened || selectedTask?.id !== opened.requestId || selectedTask.unreadVersion !== opened.version || !selectedPO) return;
+    const { requestId, version } = opened;
+    void fetch('/api/po/release-check/read', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestId, version }),
+    }).then(async response => {
+      if (response.status === 409) {
+        setReadError('This request changed. Refresh to see the latest clearance details.');
+        return;
+      }
+      if (!response.ok || !(await response.json()).success) throw new Error();
+      setCheckQueue(rows => rows.map(row => row.id === requestId && row.unreadVersion === version
+        ? { ...row, unreadVersion: null } : row));
+      window.dispatchEvent(new Event('cpats:clearance-refreshed'));
+    }).catch(() => setReadError('Could not save viewed status. Select the request again to retry.'));
+  });
+
+  useEffect(() => {
+    if (opened) acknowledgeSelection();
+  }, [opened]);
+
   const syncCheckReleaseQueue = async (userRole: Role) => {
     try {
       const response = await fetch('/api/pr/queue', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: userRole }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: userRole, clearanceUnread: true }),
       });
       const resData = await response.json();
       if (response.ok) {
         setQueueUnavailable(false);
+        setReadError(null);
         const awaitingTasks = (resData.data || []).filter((item: AwaitingCheckPRNode) => item.status === PRStatus.Awaiting_Check_Issuance);
         setCheckQueue(awaitingTasks);
+        window.dispatchEvent(new Event('cpats:clearance-refreshed'));
         if (!notificationTargetHandled.current) {
           notificationTargetHandled.current = true;
           const targetId = new URLSearchParams(window.location.search).get('prId');
           if (targetId) {
             if (awaitingTasks.some((item: AwaitingCheckPRNode) => item.id === targetId)) handleTaskSelection(targetId, awaitingTasks);
-            else setSystemError('This request is unavailable in Financial Clearance. Online POs appear after Purchasing submits the amount and checkout evidence.');
+            else {
+              setMissingLink(true);
+              const url = new URL(window.location.href);
+              url.searchParams.delete('prId');
+              url.searchParams.delete('auditLogId');
+              window.history.replaceState(window.history.state, '', url);
+            }
           }
         }
       }
@@ -156,8 +202,13 @@ export default function ReleaseCheckPage() {
   const handleTaskSelection = (taskId: string, tasks: AwaitingCheckPRNode[] = checkQueue) => {
     const task = tasks.find((t) => t.id === taskId);
     if (task) {
-      const unissuedPO = task.purchaseOrders.find((po) => !po.isCheckIssued || po.onlinePurchase);
+      const unissuedPO = clearanceTarget(task.purchaseOrders);
       if (unissuedPO) {
+        setMissingLink(false);
+        if (task.unreadVersion) {
+          setReadError(null);
+          setOpened({ requestId: task.id, version: task.unreadVersion });
+        }
         if (unissuedPO.id === poId) return;
         setPoId(unissuedPO.id);
         setLegacyPaymentType('CASH_CHECK');
@@ -175,13 +226,15 @@ export default function ReleaseCheckPage() {
     }
   };
 
+  const loadInitialQueue = useEffectEvent(syncCheckReleaseQueue);
+
   useEffect(() => {
     fetch('/api/auth/me')
       .then((res) => res.json())
       .then((res) => {
         if (res.success && res.data) {
           setActiveUser(res.data);
-          syncCheckReleaseQueue(res.data.role);
+          void loadInitialQueue(res.data.role);
         }
       })
       .catch(() => setSystemError('Failed to load session context. Please refresh.'))
@@ -193,12 +246,17 @@ export default function ReleaseCheckPage() {
     return <Card className="max-w-md w-full text-center mx-auto my-12"><h2 className="text-rose-700 font-bold text-sm">Access Restricted</h2><p className="text-slate-500 text-xs mt-2 leading-relaxed">Your account isn’t authorized for financial clearances. Available to the Business Office only.</p></Card>;
   }
 
-  const queueTasks: QueueTask[] = checkQueue.map((task) => {
-    const poTarget = task.purchaseOrders.find((p) => !p.isCheckIssued || p.onlinePurchase);
+  const queueTasks: (QueueTask & { unread: boolean; savedName: string; reviewCue?: string; queueDate?: string; viewOnly: boolean })[] = checkQueue.map((task) => {
+    const poTarget = clearanceTarget(task.purchaseOrders);
     const poCode = poTarget ? poTarget.poNumber : 'PO Missing';
     return {
       id: task.id,
-      title: deriveItemSummaryTitle(task.itemsPayload),
+      unread: Boolean(task.unreadVersion),
+      title: summarizeItems(task.itemsPayload).title,
+      savedName: deriveItemSummaryTitle(task.itemsPayload),
+      reviewCue: poTarget?.poNumber,
+      queueDate: poTarget?.onlinePurchase?.updatedAt,
+      viewOnly: !poTarget || !!poTarget.isCheckIssued || (!!poTarget.onlinePurchase && !['AWAITING_BO', 'AUTHORIZED'].includes(poTarget.onlinePurchase.stage)),
       subtitle: task.department?.code ? `${task.department.code} • ${poCode}` : poCode,
       createdAt: task.createdAt, department: `${task.department.code} · ${task.department.name}`, status: task.status, timing: task,
     dateLabel: new Date(task.createdAt).toLocaleDateString(),
@@ -212,35 +270,64 @@ export default function ReleaseCheckPage() {
   const onlineStatus = onlineStage ? ONLINE_PURCHASE_STAGE_LABELS[onlineStage] : 'Awaiting checkout submission';
   const onlineLinkLabel = onlineStage === 'AWAITING_BO' ? 'Review submitted checkout'
     : onlineStage === 'AUTHORIZED' ? 'Open check release' : 'View online purchase';
-  const selectedQueueTask = queueTasks.find(task => task.id === selectedTask?.id);
+
 
   return (
-    <PageShell compact className="business-clearance-page">
-      <StageHeader title="Financial clearance"
-        description="Select a PO to review and clear it according to its payment method." />
-      <p className="text-sm"><Link href="/dashboard/po/online" className="inline-flex min-h-11 items-center font-semibold text-emerald-800 underline">Review provisional online cash purchases</Link></p>
+    <PageShell compact className="business-clearance-page requisition-review-theme">
+      <StageHeader title="Financial clearance" action={
+        <Link href="/dashboard/po/online" className="clearance-link border border-slate-300 bg-white text-emerald-900 hover:bg-emerald-50">
+          All provisional online cash purchases
+        </Link>
+      } />
       <SubmissionFeedback issue={submissionIssue} />
+      {missingLink && (
+        <div role="status" className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700">
+          <p>The linked request isn’t in the current Financial Clearance queue. Select an available request below.</p>
+          <button type="button" className="min-h-11 font-semibold underline" onClick={() => setMissingLink(false)}>Dismiss</button>
+        </div>
+      )}
+      {readError && <p role="status" className="text-sm text-amber-900">{readError}</p>}
       {systemError && (!submissionIssue || systemError !== submissionIssue.message) && <ErrorBanner>{systemError}</ErrorBanner>}
       {transactionSuccess && <SuccessBanner>{transactionSuccess}</SuccessBanner>}
-      <ReviewWorkspace queueTitle="Financial clearance queue" tasks={queueTasks}
+      <ReviewWorkspace paginationView="CLEARANCE" queueTitle="Financial clearance queue" tasks={queueTasks}
         loading={queueLoading} emptyMessage="No pending orders require financial clearance at this time."
-        clearanceLayout queueUnavailable={queueUnavailable}
+        clearanceLayout onReselect={handleTaskSelection} queueUnavailable={queueUnavailable}
         hideRecordHeader={!!selectedPO}
         selectedId={selectedTask?.id || ''} onSelect={(id) => guard.request(() => handleTaskSelection(id))}
         selectedTaskLabel="Reviewing financial clearance">
         {!selectedTask ? <BusinessEmptySelection kind="order" /> : (
           <>
           {selectedPO?.onlinePurchase || selectedPO?.purchaseMethod === 'ONLINE_CASH' ? (
-            <section aria-label="Online purchase overview" className="space-y-2 rounded-lg border border-slate-200 bg-white p-4 text-sm">
-              <h2 className="wrap-anywhere text-base font-semibold text-slate-950">{selectedPO.poNumber}</h2>
-              <p className="wrap-anywhere font-semibold">{selectedQueueTask?.title}</p>
-              <p className="wrap-anywhere text-slate-600">{selectedTask.department.name}</p>
-              <p className="font-semibold text-amber-900">{onlineStatus}</p>
-              <Link href={`/dashboard/po/online?poId=${poId}`} className="inline-flex min-h-11 items-center font-semibold text-emerald-800 underline">{onlineLinkLabel}</Link>
-              {selectedQueueTask && <details>
-                <summary className="min-h-11 cursor-pointer py-3 font-semibold text-slate-700">Request reason and reference</summary>
-                <ReviewRecordHeader task={{ ...selectedQueueTask, status: onlineStatus }} showJustification />
-              </details>}
+            <section key={`overview-${poId}`} aria-label="Online purchase overview" className="rounded-lg border border-slate-200 bg-white p-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="wrap-anywhere text-base font-semibold text-slate-950">{selectedPO.poNumber}</h2>
+                    <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-950">{onlineStatus}</span>
+                  </div>
+                  <p className="mt-1 wrap-anywhere text-slate-600">{selectedTask.department.name}</p>
+                </div>
+                <Link href={`/dashboard/po/online?poId=${poId}`} className="clearance-link bg-emerald-800 text-white hover:bg-emerald-950">
+                  {onlineLinkLabel}
+                </Link>
+              </div>
+              <p className="mt-2 wrap-anywhere font-semibold">{summarizeItems(selectedTask.itemsPayload).title}</p>
+              <div className="mt-3 grid min-w-0 gap-3 border-t border-slate-200 pt-3 xl:grid-cols-2">
+                <section className="min-w-0 space-y-1">
+                  <h3 className="font-semibold text-slate-900">Request reason</h3>
+                  <p className="whitespace-pre-wrap wrap-anywhere text-slate-700">{selectedTask.justification}</p>
+                </section>
+                {billingItems.length > 0 && <section className="min-w-0 space-y-1">
+                  <h3 className="font-semibold text-slate-900">Item specifications ({billingItems.length})</h3>
+                  <ul className="space-y-2">
+                    {billingItems.map((item, index) => <li key={index} className="whitespace-pre-wrap wrap-anywhere text-slate-700">{item.quantity} × {clearanceItemSpecification(item.itemName)}</li>)}
+                  </ul>
+                </section>}
+              </div>
+              <div className="clearance-metadata mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-slate-200 pt-2">
+                <ReviewReference requestId={selectedTask.id} full />
+                <WaitingTime record={selectedTask} />
+              </div>
             </section>
           ) : <BusinessClearanceForm selectedTask={selectedTask} selectedPO={selectedPO} poId={poId}
             itemSummary={deriveItemSummaryTitle(selectedTask.itemsPayload)} paymentType={paymentType} checkNumber={checkNumber} billingItems={billingItems}
@@ -250,10 +337,7 @@ export default function ReleaseCheckPage() {
             onSubmit={handleFinancialClearanceSubmit} onPriceChange={handlePriceChange}
             onPaymentTypeChange={setLegacyPaymentType} onCheckNumberChange={setCheckNumber}
             onPhysicalCheckSignedChange={setPhysicalCheckSigned} onLedgerLoggedChange={setLedgerLogged} />}
-          <details key={poId} className="clearance-documents mt-4 rounded-lg border border-slate-200 bg-white">
-            <summary id="clearance-documents-summary" className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold text-slate-800">Supporting documents and RR / MR</summary>
-            <div className="px-3 pb-3"><PurchaseOrderDocuments poId={poId} /></div>
-          </details>
+          <PurchaseOrderDocuments key={poId} poId={poId} compact clearance />
           </>
         )}
       </ReviewWorkspace>

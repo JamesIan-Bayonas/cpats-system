@@ -4,15 +4,15 @@ import { ExternalLink } from 'lucide-react';
 export interface PaymentHistoryOrder {
   id: string; poNumber: string; paymentType: 'CASH_CHECK' | 'CREDIT_TERMS';
   isCheckIssued: boolean; createdAt: string;
-  receivingReports: { id: string; invoiceFilePath: string; createdAt: string }[];
+  receivingReports: { id: string; invoiceFilePath: string | null; createdAt: string }[];
 }
 interface ClearanceEvent {
   id?: string; createdAt: string; previousState: PRStatus | null; newState: PRStatus;
   remarks: string | null; actor: { email: string; role: Role };
 }
-function invoiceHref(path: string): string | null {
+function invoiceHref(path: string | null): string | null {
   try {
-    const url = new URL(path, 'https://cpats.local');
+    const url = new URL(path ?? "", 'https://cpats.local');
     return url.origin === 'https://cpats.local' && url.pathname.startsWith('/uploads/') ? url.pathname + url.search : null;
   } catch { return null; }
 }
