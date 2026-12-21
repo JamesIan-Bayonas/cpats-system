@@ -15,7 +15,8 @@ export function PageShell({ children, compact = false, className = '' }: { child
   return <main className={`business-portal-workspace ${shellClass} ${className}`}>{children}</main>;
 }
 
-export function StageHeader({ title, description, meta }: {
+export function StageHeader({ title, description, meta, action }: {
+  action?: React.ReactNode;
   eyebrow?: string; title: string; description?: string;
   meta?: { label: string; value: string };
 }) {
@@ -34,6 +35,7 @@ export function StageHeader({ title, description, meta }: {
           <dd className="mt-1 break-words text-sm font-medium text-slate-800 [overflow-wrap:anywhere]">{meta.value}</dd>
         </dl>}
       </div>
+      {action}
     </header>
   );
 }
@@ -50,13 +52,20 @@ export function ErrorBanner({ children }: { children: React.ReactNode }) {
   </div>;
 }
 
-export function SuccessBanner({ children, tone = 'success' }: { children: React.ReactNode; tone?: 'success' | 'warning' | 'decline' }) {
+export function SuccessBanner({ children, action, tone = 'success' }: { children: React.ReactNode; action?: React.ReactNode; tone?: 'success' | 'warning' | 'decline' }) {
   const colors = {
     success: 'border-emerald-200 bg-emerald-50 text-emerald-950',
     warning: 'border-amber-200 bg-amber-50 text-amber-800',
     decline: 'border-rose-200 bg-rose-50 text-rose-800',
   };
   const Icon = tone === 'warning' ? Undo2 : tone === 'decline' ? X : CheckCircle2;
+  if (action) return <div className={`business-evaluation-result rounded-xl border text-sm ${colors[tone]}`}>
+    <div role="status" className="flex min-w-0 items-center gap-2">
+      <Icon className="size-5 shrink-0" aria-hidden="true" />
+      <span>{children}</span>
+    </div>
+    {action}
+  </div>;
   return <div role="status" className={`flex items-start gap-3 rounded-xl border p-4 text-sm leading-6 ${colors[tone]}`}>
     <Icon className="mt-1 size-5 shrink-0" aria-hidden="true" /><div className="min-w-0 break-words [overflow-wrap:anywhere]">{children}</div>
   </div>;
@@ -179,16 +188,15 @@ export function ReviewWorkspace({ queueTitle, tasks, loading, emptyMessage, sele
   );
 }
 
-export function DecisionButtonGroup({ value, onChange, approveLabel = 'Approve', returnLabel = 'Return for correction', declineLabel = 'Decline' }: {
-  value: string; onChange: (v: 'APPROVE' | 'RETURN_FOR_CORRECTION' | 'DECLINE') => void;
-  approveLabel?: string; returnLabel?: string; declineLabel?: string;
+export function DecisionButtonGroup({ value, onChange, revision = false, approveLabel = 'Approve', returnLabel = 'Return for correction' }: {
+  value: string; onChange: (v: 'APPROVE' | 'RETURN_FOR_CORRECTION') => void;
+  revision?: boolean; approveLabel?: string; returnLabel?: string;
 }) {
-  return <div className="business-decision-choices grid gap-3 sm:grid-cols-3" role="group" aria-label="Decision selection">
+  return <div className="business-decision-choices grid gap-3 sm:grid-cols-2" role="group" aria-label="Decision selection">
     {([
-      { value: 'APPROVE', label: approveLabel, icon: Check, selected: 'border-emerald-700 bg-emerald-50 text-emerald-950', description: 'Send to Admin approval' },
-      { value: 'RETURN_FOR_CORRECTION', label: returnLabel, icon: Undo2, selected: 'border-amber-600 bg-amber-50 text-amber-950', description: 'Request changes from the office' },
-      { value: 'DECLINE', label: declineLabel, icon: X, selected: 'border-rose-700 bg-rose-50 text-rose-950', description: 'Close this request as declined' },
-    ] as const).map((option) => <div key={option.value} className="min-w-0"><button type="button" aria-pressed={value === option.value} aria-describedby={'business-choice-' + option.value} onClick={() => onChange(option.value)} className={`business-decision-choice w-full min-h-11 rounded-lg border p-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 ${value === option.value ? option.selected : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
+      { value: 'APPROVE', label: approveLabel, icon: Check, selected: 'border-emerald-700 bg-emerald-50 text-emerald-950', description: revision ? 'Respond directly to Admin' : 'Send to Admin approval' },
+      { value: 'RETURN_FOR_CORRECTION', label: returnLabel, icon: Undo2, selected: 'border-amber-600 bg-amber-50 text-amber-950', description: revision ? 'Send both sets of instructions to the requester' : 'Request changes from the office' },
+    ] as const).map((option) => <div key={option.value} className="min-w-0"><button type="button" data-review-decision data-decision={option.value} aria-pressed={value === option.value} aria-describedby={'business-choice-' + option.value} onClick={() => onChange(option.value)} className={`business-decision-choice w-full min-h-11 rounded-lg border p-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 ${value === option.value ? option.selected : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
       <span className="flex items-center gap-2 text-sm font-semibold"><option.icon className="size-4 shrink-0" aria-hidden="true" />{option.label}</span>
     </button><p id={'business-choice-' + option.value} className="mt-1 text-xs leading-5 text-slate-600">{option.description}</p></div>)}
   </div>;

@@ -61,7 +61,6 @@ body:has(.business-evaluation-page) { min-height: 100dvh; }
 .business-action-buttons > button { flex: 1; padding-inline: var(--cpats-space-12); }
 .business-review-form :where(input, textarea, button, select, [tabindex]),
 #business-decision-controls { scroll-margin-top: calc(var(--business-header-height) + var(--business-action-height, 0px) + var(--cpats-space-24)); scroll-margin-bottom: calc(var(--business-action-height, 0px) + var(--cpats-space-16)); }
-.business-evaluation-page .business-history-card-status { margin-top: var(--cpats-space-8); }
 .business-evaluation-page .business-decision-choices { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: var(--cpats-space-8); }
 .business-evaluation-page .business-decision-choice { padding: var(--cpats-space-8) var(--cpats-space-12); }
 .business-evaluation-page label[for^="gate-"] { min-height: var(--business-control-height); padding: var(--cpats-space-12); }
@@ -92,27 +91,61 @@ body:has(.business-evaluation-page) { min-height: 100dvh; }
 
 /* Keep Fiscal Evaluation's navigation and footer clear of the reading area. */
 main#review-viewport-page.business-fiscal-polish {
-  & .business-request-summary { position: static; order: 0; }
+  --business-detail-gap: var(--cpats-space-8);
+  & .business-review-form { gap: var(--business-detail-gap); }
+  & .business-request-summary {
+    display: grid;
+    gap: var(--cpats-space-4);
+    position: static;
+    order: 0;
+    margin-block: 0;
+    padding: var(--cpats-space-4) var(--cpats-space-12);
+  }
+  & .business-request-summary .business-detail-tabs {
+    gap: var(--cpats-space-8);
+    margin-top: 0;
+    padding-block: 0;
+  }
+  & .business-request-summary .review-reference-button { min-height: 28px; }
+  & #business-decision-controls:not([hidden]),
+  & .business-request-panels > [role="tabpanel"]:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--business-detail-gap);
+  }
+  & .business-overview-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--cpats-space-4) var(--cpats-space-16);
+    margin-top: var(--cpats-space-12);
+    padding-top: var(--cpats-space-8);
+    border-top: 1px solid var(--cpats-border);
+  }
+  & .business-overview-status > span { margin-top: 0; }
   & .business-review-detail {
-    scroll-padding-top: var(--cpats-space-8);
+    scroll-padding-top: var(--review-context-height, var(--cpats-space-8));
     scroll-padding-bottom: var(--cpats-space-8);
   }
   & .business-review-form :where(input, textarea, button, select, [tabindex]),
+  & .business-decision-reason,
   & #business-decision-controls {
     scroll-margin-top: var(--cpats-space-8);
     scroll-margin-bottom: calc(var(--business-action-height, 0px) + var(--cpats-space-8));
   }
   & .business-review-form .business-action-bar {
     display: grid;
+    align-items: center;
     order: 0;
     grid-template-columns: minmax(0, 1fr) auto;
   }
-  & .business-action-buttons { width: auto; }
-  & .business-reference-toggle { align-content: center; }
+  & .business-action-buttons { width: auto; grid-column: -2 / -1; }
+  & .business-action-buttons > button { min-height: var(--cpats-control-touch); }
 }
 
 @media (max-width: 63.999rem), (pointer: coarse) {
   main#review-viewport-page.business-fiscal-polish {
+    & .business-request-summary .review-reference-button { min-height: var(--cpats-control-touch); }
     & .business-review-form .business-action-bar { grid-template-columns: minmax(0, 1fr); }
     & .business-action-buttons { width: 100%; }
     & :is(.business-records-toolbar, .business-fiscal-list-tools, .business-review-detail) :is(button, input:not([type="checkbox"]), summary) {
@@ -127,31 +160,19 @@ main#review-viewport-page.business-fiscal-polish {
   }
 }
 
-@media (max-width: 30rem) {
-  main#review-viewport-page.business-fiscal-polish {
-    & > .business-records-toolbar:has(> p) {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
-    & > .business-records-toolbar > p { grid-column: 1 / -1; }
-    & [aria-label="Queue view"] button > span { white-space: nowrap; }
-    & > .business-records-toolbar:has(> p) + .business-review-workspace .business-fiscal-search {
-      flex-basis: 100%;
-      &:not(:has(.business-clear-search)) input { padding-right: var(--cpats-space-12); }
-    }
+main#review-viewport-page.business-fiscal-polish .business-review-form:has(.business-action-bar) {
+  padding-bottom: calc(var(--business-action-height, 4rem) + var(--cpats-space-16));
+}
+
+main#review-viewport-page.business-evaluation-history {
+  & .business-review-list-scroll > button {
+    min-height: var(--business-control-height);
   }
 }
 
-@media (min-width: 64rem) {
+
+@media (max-width: 30rem) {
   main#review-viewport-page.business-fiscal-polish {
-    & #business-decision-controls > section:has(.business-verification-checks) {
-      padding-block: var(--cpats-space-12);
-      & > div { margin-top: var(--cpats-space-8); }
-      & > div > p { margin-bottom: var(--cpats-space-8); }
-    }
-    & .business-verification-checks {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: var(--cpats-space-12);
-    }
+    & [aria-label="Queue view"] button > span { white-space: nowrap; }
   }
 }

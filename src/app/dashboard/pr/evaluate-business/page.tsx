@@ -1,5 +1,7 @@
 'use client';
 
+import { DecisionSubmit } from '@/components/ui/DecisionSubmit';
+
 import { useUnsavedForm } from '@/components/ui/UnsavedChanges';
 import { SubmissionFeedback } from '@/components/ui/SubmissionFeedback';
 import { describeSubmissionIssue, SubmissionResponseError, type SubmissionIssue } from '@/shared/submission-feedback';
@@ -7,52 +9,42 @@ import { actionFeedback, decisionFeedback, submissionFeedbackError } from '@/com
 
 import React, { useEffect, useRef, useState, useTransition } from 'react';
 import { createPortal } from 'react-dom';
-import { ExternalLink, History, LockKeyhole, RefreshCw } from 'lucide-react';
+import { ExternalLink, LockKeyhole, RefreshCw } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { describeItem, summarizeItems } from '@/shared/requisition-item-presentation';
 import { PRStatus, Role } from '@prisma/client';
 import { AuthUser } from '@/shared/session';
 import { BusinessPaymentHistory, PaymentHistoryOrder } from '@/components/business/BusinessPaymentHistory';
 import { AdminFeedbackContext } from '@/components/business/AdminFeedbackContext';
+import { isRequesterResubmission } from '@/shared/queue-insights';
 import { WaitingTime } from '@/components/ui/QueueFilters';
-import { BusinessVerificationDetails } from '@/components/business/BusinessVerificationDetails';
 import { BusinessDecisionChronology } from '@/components/business/BusinessDecisionChronology';
 import { BusinessProgressHistory } from '@/components/business/BusinessProgressHistory';
 import { BusinessEvaluationWorkspace as ReviewWorkspace, BusinessRequestPanels, BusinessEvaluationActionBar } from '@/components/business/BusinessEvaluationWorkspace';
 import {
   PageShell, StageHeader, Card, ErrorBanner, SuccessBanner, FieldLabel, FieldError, BusinessSection, BusinessEmptySelection,
-  inputClass, CheckItem, DecisionButtonGroup, ActionButton, QueueTask,
+  inputClass, DecisionButtonGroup,
 } from '@/components/business/BusinessUI';
 
 interface ZodSubErrors { _errors?: string[] }
 interface ZodFormErrors { prId?: ZodSubErrors; action?: ZodSubErrors; remarks?: ZodSubErrors }
-interface ItemPayloadNode { itemName: string; quantity: number; unitPrice?: number }
+interface ItemPayloadNode { details?: unknown; itemName: string; quantity: number; unitPrice?: number }
 interface AuditLogNode {
   id?: string; createdAt: string; previousState: PRStatus | null; newState: PRStatus;
   remarks: string | null; actor: { email: string; role: Role };
-  businessNecessityVerified?: boolean | null;
-  businessBudgetAvailable?: boolean | null;
 }
 interface PendingPRNode {
-  id: string; justification: string; status: PRStatus; isDirectPoBypass?: boolean;
+  id: string; justification: string; status: PRStatus;
   adminProofFilePath?: string | null; createdAt: string;
   department: { code: string; name: string }; itemsPayload?: ItemPayloadNode[] | unknown;
   auditLogs?: AuditLogNode[];
   purchaseOrders?: PaymentHistoryOrder[];
 }
 
-function deriveItemSummaryTitle(itemsPayload: unknown): string {
-  if (!itemsPayload || !Array.isArray(itemsPayload) || itemsPayload.length === 0) return 'Purchase Requisition';
-  const items = itemsPayload as ItemPayloadNode[];
-  const firstItemName = items[0]?.itemName?.trim() || 'Item Requisition';
-  const firstItemQty = items[0]?.quantity || 1;
-  if (items.length === 1) return `${firstItemName} (x${firstItemQty})`;
-  return `${firstItemName} (x${firstItemQty}) +${items.length - 1} more item${items.length - 1 > 1 ? 's' : ''}`;
-}
-
 function latestBusinessDecision(record: PendingPRNode): AuditLogNode | undefined {
   return record.auditLogs?.find((log) =>
     log.actor.role === Role.Business_Office &&
-    (log.previousState === PRStatus.Pending_Business_Approval || log.previousState === PRStatus.Returned_for_Correction) &&
+    (log.previousState === PRStatus.Pending_Business_Approval || log.previousState === PRStatus.Returned_for_Correction || log.previousState === PRStatus.Pending_Business_Revision) &&
     (log.newState === PRStatus.Pending_Admin_Approval || log.newState === PRStatus.Returned_for_Correction || log.newState === PRStatus.Declined)
   );
 }
@@ -63,10 +55,10 @@ function historyDecisionState(record: PendingPRNode): PRStatus | undefined {
 
 function isAdminReturnForBusiness(record: PendingPRNode): boolean {
   const latest = record.auditLogs?.[0];
-  return record.status === PRStatus.Returned_for_Correction &&
+  return (record.status === PRStatus.Returned_for_Correction || record.status === PRStatus.Pending_Business_Revision) &&
     latest?.actor.role === Role.Admin_Office &&
     latest.previousState === PRStatus.Pending_Admin_Approval &&
-    latest.newState === PRStatus.Returned_for_Correction;
+    latest.newState === record.status;
 }
 
 function businessDecisionLabel(decision: AuditLogNode | undefined): string {
@@ -78,12 +70,12 @@ function businessDecisionLabel(decision: AuditLogNode | undefined): string {
 
 function HistoryCardStatus({ record, showCurrentStatus = true }: { record: PendingPRNode; showCurrentStatus?: boolean }) {
   const adminDecision = record.auditLogs?.find(log => log.actor.role === Role.Admin_Office &&
-    (log.newState === PRStatus.Approved_Awaiting_PO || log.newState === PRStatus.Returned_for_Correction || log.newState === PRStatus.Declined));
+    (log.newState === PRStatus.Approved_Awaiting_PO || log.newState === PRStatus.Pending_Business_Revision || log.newState === PRStatus.Returned_for_Correction || log.newState === PRStatus.Declined));
   const currentTone = record.status === PRStatus.Declined ? 'bg-rose-50 text-rose-900 ring-rose-200'
     : record.status === PRStatus.Returned_for_Correction ? 'bg-amber-50 text-amber-900 ring-amber-200'
     : record.status === PRStatus.Received_and_Closed || record.status === PRStatus.Approved_Awaiting_PO ? 'bg-emerald-50 text-emerald-900 ring-emerald-200'
     : 'bg-slate-50 text-slate-700 ring-slate-200';
-  return <span className="business-history-card-status mt-3 block min-w-0 space-y-2 text-xs leading-5">
+  return <span className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1 text-xs leading-5">
     {showCurrentStatus && <span className={`block w-fit max-w-full rounded-md px-2 py-1 font-medium ring-1 ring-inset [overflow-wrap:anywhere] ${currentTone}`}>Current request status: {record.status.replace(/_/g, ' ')}</span>}
     <span className="block break-words text-slate-600 [overflow-wrap:anywhere]">Latest Admin decision: {adminDecision ? adminDecision.newState === PRStatus.Approved_Awaiting_PO ? 'Approved' : adminDecision.newState === PRStatus.Declined ? 'Declined' : 'Returned for correction' : 'Not recorded yet'}</span>
   </span>;
@@ -143,10 +135,9 @@ export default function BusinessOfficeEvaluationPage() {
   const [activeUser, setActiveUser] = useState<AuthUser | null>(null);
   const [userLoading, setUserLoading] = useState(true);
   const [targetPrId, setTargetPrId] = useState('');
-  const [evaluationAction, setEvaluationAction] = useState<'APPROVE' | 'DECLINE' | 'RETURN_FOR_CORRECTION' | ''>('');
+  const [otherRemarks, setOtherRemarks] = useState('');
+  const [evaluationAction, setEvaluationAction] = useState<'APPROVE' | 'RETURN_FOR_CORRECTION' | ''>('');
   const [remarks, setRemarks] = useState('');
-  const [necessityVerified, setNecessityVerified] = useState(false);
-  const [budgetAvailable, setBudgetAvailable] = useState(false);
   const [activeQueue, setActiveQueue] = useState<PendingPRNode[]>([]);
   const [businessHistory, setBusinessHistory] = useState<PendingPRNode[]>([]);
   const [queueLoading, setQueueLoading] = useState(true);
@@ -159,11 +150,12 @@ export default function BusinessOfficeEvaluationPage() {
   const [fieldErrors, setFieldErrors] = useState<ZodFormErrors | null>(null);
   const [successMessage, setSuccessMessage] = useState<{
     message: string;
-    action: 'APPROVE' | 'DECLINE' | 'RETURN_FOR_CORRECTION';
+    action: 'APPROVE' | 'RETURN_FOR_CORRECTION';
   } | null>(null);
   const [showOperationStateModal, setShowOperationStateModal] = useState(false);
   const notificationTargetHandled = useRef(false);
-  const guard = useUnsavedForm(primarySegment + targetPrId, { evaluationAction, remarks, necessityVerified, budgetAvailable }, { enabled: !userLoading && activeUser?.role === Role.Business_Office && primarySegment === 'ACTION_REQUIRED' && !!targetPrId, blocked: isPending && !!targetPrId });
+  const decisionReasonRef = useRef<HTMLDivElement>(null);
+  const guard = useUnsavedForm(primarySegment + targetPrId, { evaluationAction, remarks, otherRemarks }, { enabled: !userLoading && activeUser?.role === Role.Business_Office && primarySegment === 'ACTION_REQUIRED' && !!targetPrId, blocked: isPending && !!targetPrId });
 
   const syncWorkspaceQueue = async (userRole: Role) => {
     try {
@@ -175,7 +167,7 @@ export default function BusinessOfficeEvaluationPage() {
       let history: PendingPRNode[] = [];
       if (queueResult.status === 'fulfilled' && queueResult.value.ok) {
         const resData = await queueResult.value.json();
-        tasks = (resData.data || []).filter((item: PendingPRNode) => item.status === PRStatus.Pending_Business_Approval);
+        tasks = (resData.data || []).filter((item: PendingPRNode) => item.status === PRStatus.Pending_Business_Approval || item.status === PRStatus.Pending_Business_Revision);
         setActiveQueue(tasks);
         setQueueError(false);
       } else setQueueError(true);
@@ -194,20 +186,13 @@ export default function BusinessOfficeEvaluationPage() {
           const historyTarget = history.find((item) => item.id === targetId);
           if (activeTarget && !openHistory) {
             setTargetPrId(activeTarget.id);
-            if (activeTarget.isDirectPoBypass) {
-              setEvaluationAction('APPROVE');
-              setNecessityVerified(true);
-              setBudgetAvailable(true);
-            }
           } else if (historyTarget) {
             setPrimarySegment(!openHistory && isAdminReturnForBusiness(historyTarget) ? 'ACTION_REQUIRED' : 'DECISION_HISTORY');
             setHistorySubFilter('ALL');
             setTargetPrId(historyTarget.id);
-            if (!openHistory && isAdminReturnForBusiness(historyTarget)) {
+            if (!openHistory && historyTarget.status === PRStatus.Returned_for_Correction && isAdminReturnForBusiness(historyTarget)) {
               setEvaluationAction('APPROVE');
               setRemarks(latestBusinessDecision(historyTarget)?.remarks || 'Fiscal review revised following Admin Office feedback.');
-              setNecessityVerified(true);
-              setBudgetAvailable(true);
             }
           } else if (historyResult.status !== 'fulfilled' || !historyResult.value.ok) {
             setPrimarySegment('DECISION_HISTORY');
@@ -240,18 +225,17 @@ export default function BusinessOfficeEvaluationPage() {
     if (!selectedPR || (selectedPR.status !== PRStatus.Pending_Business_Approval && !adminReturned)) {
       setSystemError('This requisition is in decision history and cannot receive another Business Office evaluation.'); return;
     }
-    if (!necessityVerified || !budgetAvailable) { setSystemError('Please confirm both verification checks before recording your decision.'); return; }
-    if (!evaluationAction) { setSystemError('Please select an evaluation action (Approve, Return for Correction, or Decline).'); return; }
-    if (adminReturned && evaluationAction !== 'APPROVE') { setSystemError('Revise the evaluation and send it back to Admin approval.'); return; }
+    if (evaluationAction !== 'APPROVE' && evaluationAction !== 'RETURN_FOR_CORRECTION') { setSystemError('Please select an evaluation action (Approve or Return for correction).'); return; }
+    if (adminReturned && selectedPR.status === PRStatus.Returned_for_Correction && evaluationAction !== 'APPROVE') { setSystemError('Revise the evaluation and send it back to Admin approval.'); return; }
     const finalRemarks = evaluationAction === 'APPROVE'
-      ? (adminReturned ? remarks : selectedPR?.isDirectPoBypass ? 'Fast-Track Logged: Verified with attached Executive Pre-Approved Letter. Budget allocation recorded.' : 'Approved by Business Office. Necessity and budget allocation verified.') : remarks;
+      ? (adminReturned ? remarks : 'Approved by Business Office.') : remarks;
     if ((adminReturned || evaluationAction !== 'APPROVE') && finalRemarks.trim().length < 5) {
-      setSystemError('Compliance Exception: You must provide a clear reason for returning or rejecting this request (minimum 5 characters).'); return;
+      setSystemError('Compliance Exception: You must provide a clear explanation (minimum 5 characters).'); return;
     }
     startTransition(async () => {
       let committed = false;
       try {
-        const response = await fetch('/api/pr/evaluate-business', { method: adminReturned ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prId: targetPrId, action: evaluationAction, remarks: finalRemarks, necessityVerified, budgetAvailable }) });
+        const response = await fetch('/api/pr/evaluate-business', { method: adminReturned ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prId: targetPrId, action: evaluationAction, remarks: finalRemarks, revisionId: adminReturned ? selectedPR.auditLogs?.[0]?.id : undefined }) });
         const result = await response.json();
         if (!response.ok || result.success === false) {
           if (response.status === 422 && result.errors) { setFieldErrors(result.errors); throw new SubmissionResponseError(response.status, 'Please review highlighted fields.'); }
@@ -268,8 +252,8 @@ export default function BusinessOfficeEvaluationPage() {
         committed = true;
         guard.markClean();
         if (evaluationAction) decisionFeedback(evaluationAction, targetPrId, 'Business', adminReturned);
-        setSuccessMessage({ action: evaluationAction, message: evaluationAction === 'APPROVE' ? 'Evaluation saved. The request is ready for Admin Office review.' : evaluationAction === 'RETURN_FOR_CORRECTION' ? 'Return saved. The Requesting Office can revise the same request using your feedback.' : 'Decline saved. This request is final; its department can reuse the details in a new request.' });
-        setTargetPrId(''); setEvaluationAction(''); setRemarks(''); setNecessityVerified(false); setBudgetAvailable(false);
+        setSuccessMessage({ action: evaluationAction, message: evaluationAction === 'APPROVE' ? 'Evaluation saved. The request is ready for Admin Office review.' : 'Return saved. The Requesting Office can revise the same request using your feedback.' });
+        setTargetPrId(''); setEvaluationAction(''); setOtherRemarks(''); setRemarks('');
         await syncWorkspaceQueue(activeUser.role); router.refresh();
       } catch (err: unknown) {
         setSubmissionIssue({ ...describeSubmissionIssue(err, committed), reference: targetPrId || undefined });
@@ -286,7 +270,9 @@ export default function BusinessOfficeEvaluationPage() {
       <p className="mt-2 text-sm text-slate-500">Your account ({activeUser?.role.replace(/_/g, ' ') || 'Guest'}) is not authorized for Business Office evaluation.</p></Card>
   );
 
-  const actionRequiredQueue = [...activeQueue.filter((item) => item.status === PRStatus.Pending_Business_Approval), ...businessHistory.filter(isAdminReturnForBusiness)];
+  const actionRequiredQueue = [...activeQueue, ...businessHistory.filter(item =>
+    item.status === PRStatus.Returned_for_Correction && isAdminReturnForBusiness(item) &&
+    !activeQueue.some(active => active.id === item.id))];
   const decisionHistoryQueue = [...businessHistory].sort((a, b) => new Date(latestBusinessDecision(b)?.createdAt || b.createdAt).getTime() - new Date(latestBusinessDecision(a)?.createdAt || a.createdAt).getTime());
   const filteredHistoryQueue = decisionHistoryQueue.filter((item) => {
     const state = historyDecisionState(item);
@@ -295,26 +281,31 @@ export default function BusinessOfficeEvaluationPage() {
       : historySubFilter === 'DECLINED' ? state === PRStatus.Declined : true;
   });
   const displayedQueueNodes = primarySegment === 'ACTION_REQUIRED' ? actionRequiredQueue : filteredHistoryQueue;
-  const queueTasks: (QueueTask & { reviewCue?: string })[] = displayedQueueNodes.map((task) => ({
-    reviewCue: primarySegment === 'ACTION_REQUIRED' ? isAdminReturnForBusiness(task) ? 'Admin return' : task.isDirectPoBypass ? 'Executive pre-approved' : undefined : undefined,
+  const queueTasks = displayedQueueNodes.map((task) => ({
+    queueDate: primarySegment === 'DECISION_HISTORY' ? latestBusinessDecision(task)?.createdAt || task.createdAt : undefined,
+    reviewCue: primarySegment !== 'ACTION_REQUIRED' ? undefined : isAdminReturnForBusiness(task) ? 'Admin return' : isRequesterResubmission(task) ? 'Resubmitted after correction' : undefined,
     createdAt: task.createdAt, department: `${task.department.code} · ${task.department.name}`, status: task.status, timing: task,
     officeCode: task.department.code, decisionStatus: primarySegment === 'DECISION_HISTORY' ? latestBusinessDecision(task)?.newState : undefined,
-    id: task.id, title: deriveItemSummaryTitle(task.itemsPayload),
-    subtitle: primarySegment === 'DECISION_HISTORY' ? `${task.department.code} • Business evaluation: ${businessDecisionLabel(latestBusinessDecision(task))}` : isAdminReturnForBusiness(task) ? `${task.department.code} • ADMIN RETURN` : task.isDirectPoBypass ? `${task.department.code} • FAST-TRACK` : task.department.code,
+    id: task.id, ...summarizeItems(task.itemsPayload),
+    subtitle: primarySegment === 'DECISION_HISTORY' ? `${task.department.code} • Business evaluation: ${businessDecisionLabel(latestBusinessDecision(task))}` : isAdminReturnForBusiness(task) ? `${task.department.code} • ADMIN RETURN` : task.department.code,
     dateLabel: new Date(primarySegment === 'DECISION_HISTORY' ? latestBusinessDecision(task)?.createdAt || task.createdAt : task.createdAt).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila' }), justificationPreview: task.justification,
   }));
   const selectedPR = primarySegment === 'DECISION_HISTORY' && historyError ? undefined : displayedQueueNodes.find((req) => req.id === targetPrId);
   const isDecisionHistoryRecord = primarySegment === 'DECISION_HISTORY';
+  const selectedSummary = summarizeItems(selectedPR?.itemsPayload);
   const selectedBusinessDecision = selectedPR ? latestBusinessDecision(selectedPR) : undefined;
   const selectedAdminReturn = selectedPR ? isAdminReturnForBusiness(selectedPR) && !isDecisionHistoryRecord : false;
+  const revision = selectedPR?.status === PRStatus.Pending_Business_Revision;
+  const forwarding = revision && evaluationAction === 'RETURN_FOR_CORRECTION';
+  const decisionHelp = !evaluationAction ? 'Choose a decision to continue.'
+    : (selectedAdminReturn || evaluationAction !== 'APPROVE') && remarks.trim().length < 5
+      ? selectedAdminReturn && !forwarding ? 'Enter a revised evaluation of at least 5 characters.' : 'Enter a reason of at least 5 characters.'
+      : undefined;
   const itemsList: ItemPayloadNode[] = selectedPR && Array.isArray(selectedPR.itemsPayload) ? selectedPR.itemsPayload as ItemPayloadNode[] : [];
   const hasPrices = itemsList.some((item) => typeof item.unitPrice === 'number' && item.unitPrice > 0);
   const calculatedGrandTotal = itemsList.reduce((acc, item) => acc + (item.unitPrice || 0) * item.quantity, 0);
-  const checksComplete = Number(necessityVerified) + Number(budgetAvailable);
-
-  const actionDescription = selectedAdminReturn ? 'The existing request returns to Admin for approval.' : evaluationAction === 'APPROVE' ? 'Approval sends this request to the Admin Office for review.' : evaluationAction === 'RETURN_FOR_CORRECTION' ? 'The Requesting Office will receive your feedback and can correct this same request.' : evaluationAction === 'DECLINE' ? 'This request will be declined. Your reason becomes part of the decision history.' : 'Confirm both fiscal checks and choose an outcome.';
+  const actionDescription = forwarding ? 'The Requesting Office will receive the original Admin feedback and your instructions.' : selectedAdminReturn ? 'The existing request returns to Admin for approval.' : evaluationAction === 'APPROVE' ? 'Approval sends this request to the Admin Office for review.' : evaluationAction === 'RETURN_FOR_CORRECTION' ? 'The Requesting Office will receive your feedback and can correct this same request.' : undefined;
   const showDecision = selectedPR && !isDecisionHistoryRecord;
-  const verificationError = showDecision && systemError?.startsWith('Please confirm both verification checks');
   const decisionError = showDecision && (systemError?.startsWith('Please select an evaluation action') ||
     systemError?.startsWith('Compliance Exception:'));
 
@@ -322,19 +313,20 @@ export default function BusinessOfficeEvaluationPage() {
     setShowOperationStateModal(false);
     setPrimarySegment('DECISION_HISTORY');
     setTargetPrId('');
-    setEvaluationAction('');
+    setEvaluationAction(''); setOtherRemarks('');
     setRemarks('');
-    setNecessityVerified(false);
-    setBudgetAvailable(false);
   };
 
   return (
-    <PageShell compact className="business-fiscal-polish">
+    <PageShell compact className={`requisition-review-theme business-fiscal-polish${isDecisionHistoryRecord ? ' business-evaluation-history' : ''}`}>
       <StageHeader title="Fiscal evaluation" />
       <SubmissionFeedback issue={submissionIssue} />
-      {systemError && !verificationError && !decisionError && (!submissionIssue || systemError !== submissionIssue.message) && <ErrorBanner>{systemError}</ErrorBanner>}
-      {primarySegment === 'ACTION_REQUIRED' && (queueError || historyError) && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{queueError && historyError ? 'The fiscal review queue could not be updated.' : queueError ? 'Pending reviews could not be updated.' : 'Admin returns could not be updated.'} Use Refresh records to check for the latest requests.</p>}
-      {successMessage && <SuccessBanner tone={successMessage.action === 'DECLINE' ? 'decline' : successMessage.action === 'RETURN_FOR_CORRECTION' ? 'warning' : 'success'}>{successMessage.message}<button type="button" onClick={() => guard.request(() => { setPrimarySegment('DECISION_HISTORY'); setHistorySubFilter('ALL'); setTargetPrId(''); })} className="ml-2 inline-flex min-h-11 items-center gap-2 rounded-lg border border-current px-3 font-semibold"><History className="size-4" aria-hidden="true" />View evaluation history</button></SuccessBanner>}
+      {systemError && !decisionError && (!submissionIssue || systemError !== submissionIssue.message) && <ErrorBanner>{systemError}</ErrorBanner>}
+      {primarySegment === 'ACTION_REQUIRED' && (queueError || historyError) && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{queueError && historyError ? 'The fiscal review queue could not be updated.' : queueError ? 'Pending reviews could not be updated.' : 'Earlier Admin returns could not be updated.'} Use Refresh records to check for the latest requests.</p>}
+      {successMessage && <SuccessBanner tone={successMessage.action === 'RETURN_FOR_CORRECTION' ? 'warning' : 'success'}
+        action={<button type="button" onClick={() => guard.request(() => { setPrimarySegment('DECISION_HISTORY'); setHistorySubFilter('ALL'); setTargetPrId(''); })}>View history</button>}>
+        {successMessage.message}
+      </SuccessBanner>}
       {primarySegment === 'DECISION_HISTORY' && historyError && <ErrorBanner>{historyError}<button type="button" disabled={queueLoading} onClick={() => guard.request(() => { setQueueLoading(true); void syncWorkspaceQueue(activeUser.role); })} className="ml-3 min-h-11 rounded-lg border border-rose-300 px-3 font-semibold">Retry history</button></ErrorBanner>}
 
       <div className="business-records-toolbar">
@@ -351,10 +343,9 @@ export default function BusinessOfficeEvaluationPage() {
         </div>
 
         <button type="button" disabled={queueLoading} onClick={() => guard.request(() => { setQueueLoading(true); void syncWorkspaceQueue(activeUser.role); })} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"><RefreshCw className={`size-4 ${queueLoading ? 'animate-spin' : ''}`} aria-hidden="true" />{queueLoading ? 'Loading records…' : 'Refresh records'}</button>
-        {primarySegment === 'ACTION_REQUIRED' && <p className="text-sm leading-6 text-slate-600">Select a request to evaluate. Admin returns include your previous review and the requested changes.</p>}
       </div>
 
-      <ReviewWorkspace compactTools historyFilters={primarySegment === 'DECISION_HISTORY' && (
+      <ReviewWorkspace compactTools paginationView={primarySegment === 'DECISION_HISTORY' ? historySubFilter : primarySegment} historyFilters={primarySegment === 'DECISION_HISTORY' && (
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Decision history filters">
             {([['ALL', 'All', decisionHistoryQueue.length], ['APPROVED', 'Approved', decisionHistoryQueue.filter(i => historyDecisionState(i) === PRStatus.Pending_Admin_Approval).length], ['RETURNED', 'Returned', decisionHistoryQueue.filter(i => historyDecisionState(i) === PRStatus.Returned_for_Correction).length], ['DECLINED', 'Declined', decisionHistoryQueue.filter(i => historyDecisionState(i) === PRStatus.Declined).length]] as const).map(([key, label, count]) => (
               <button key={key} type="button" aria-pressed={historySubFilter === key} aria-label={`${label} ${count} Business Office evaluations`}
@@ -370,17 +361,16 @@ export default function BusinessOfficeEvaluationPage() {
         selectionLabel={primarySegment === 'DECISION_HISTORY' ? 'Viewing' : 'In review'}
         selectedTaskLabel={primarySegment === 'DECISION_HISTORY' ? 'Viewing past decision' : 'Reviewing selected transaction'}
         selectedId={targetPrId}
-        onSelect={(id) => guard.request(() => { setTargetPrId(id); setEvaluationAction(''); setRemarks(''); setNecessityVerified(false); setBudgetAvailable(false); setFieldErrors(null); setSystemError(null); setSubmissionIssue(null); const pr = displayedQueueNodes.find((item) => item.id === id); if (pr && isAdminReturnForBusiness(pr) && primarySegment === 'ACTION_REQUIRED') { setEvaluationAction('APPROVE'); setRemarks(latestBusinessDecision(pr)?.remarks || 'Fiscal review revised following Admin Office feedback.'); setNecessityVerified(true); setBudgetAvailable(true); } else if (pr?.status === PRStatus.Pending_Business_Approval && pr.isDirectPoBypass) { setEvaluationAction('APPROVE'); setNecessityVerified(true); setBudgetAvailable(true); } })}>
-        <form onSubmit={handleEvaluationSubmit} className="business-review-form min-w-0 space-y-4" aria-busy={isPending}>
+        onSelect={(id) => guard.request(() => { setTargetPrId(id); setEvaluationAction(''); setOtherRemarks(''); setRemarks(''); setFieldErrors(null); setSystemError(null); setSubmissionIssue(null); const pr = displayedQueueNodes.find((item) => item.id === id); if (pr?.status === PRStatus.Returned_for_Correction && isAdminReturnForBusiness(pr) && primarySegment === 'ACTION_REQUIRED') { setEvaluationAction('APPROVE'); setRemarks(latestBusinessDecision(pr)?.remarks || 'Fiscal review revised following Admin Office feedback.'); } })}>
+        <form onSubmit={handleEvaluationSubmit} className="business-review-form min-w-0" aria-busy={isPending}>
           {isDecisionHistoryRecord && <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-4 text-sm leading-6 text-slate-600"><LockKeyhole className="mt-1 size-4 shrink-0" aria-hidden="true" /><p>Saved evaluations remain available after a request moves to another office. This history view cannot approve, return or decline a request.</p></div>}
           {!selectedPR ? isDecisionHistoryRecord ? <Card><h2 className="text-base font-semibold text-slate-950">Select a saved evaluation</h2><p className="mt-2 text-sm leading-6 text-slate-600">Choose a history record to review its decision, remarks, request details and subsequent office feedback.</p></Card> : <BusinessEmptySelection kind="request" /> : <>
-            <BusinessRequestPanels key={primarySegment + selectedPR.id} requestId={selectedPR.id} title={deriveItemSummaryTitle(selectedPR.itemsPayload)} status={selectedPR.status}
-              hideContext={isDecisionHistoryRecord} compactReference
-              context={`${selectedPR.department.code} · ${isDecisionHistoryRecord ? 'Past decision · Read-only' : selectedAdminReturn ? 'Revised fiscal review' : 'Request under review'}`}
-              reviewLabel={selectedPR.isDirectPoBypass ? 'Executive pre-approved' : 'Standard review'}
+            <BusinessRequestPanels key={primarySegment + selectedPR.id} requestId={selectedPR.id} title={selectedSummary.title} category={selectedSummary.category} status={selectedPR.status}
+              hideContext={isDecisionHistoryRecord}
+              context={`${selectedPR.department.code} · ${isDecisionHistoryRecord ? 'Past decision · Read-only' : selectedAdminReturn ? 'Revised fiscal review' : isRequesterResubmission(selectedPR) ? 'Resubmitted after correction' : 'Request under review'}`}
               overview={<>
             {!isDecisionHistoryRecord && <AdminFeedbackContext auditLogs={selectedPR.auditLogs} status={selectedPR.status} />}
-            <BusinessSection title="Reason for the request" description="The justification saved by the Requesting Office.">
+            <BusinessSection title="Reason for the request">
               <p className="whitespace-pre-wrap break-words text-sm leading-6 text-slate-700 [overflow-wrap:anywhere]">{selectedPR.justification}</p>
             </BusinessSection>
             <section aria-label="Request overview" className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
@@ -390,10 +380,12 @@ export default function BusinessOfficeEvaluationPage() {
                   <div key={label} className="min-w-0"><dt className="text-xs text-slate-600">{label}</dt><dd className="mt-1 break-words text-sm font-medium leading-6 tabular-nums text-slate-900 [overflow-wrap:anywhere]">{value}</dd></div>
                 ))}
               </dl>
+              <div className="business-overview-status">
+                <HistoryCardStatus record={selectedPR} showCurrentStatus={isDecisionHistoryRecord} />
+                <WaitingTime record={selectedPR} />
+              </div>
             </section>
 
-            <HistoryCardStatus record={selectedPR} showCurrentStatus={isDecisionHistoryRecord} />
-            <WaitingTime record={selectedPR} />
             {isDecisionHistoryRecord && <BusinessDecisionChronology status={selectedPR.status} auditLogs={selectedPR.auditLogs} businessDecision={selectedBusinessDecision} />}
 
             {isDecisionHistoryRecord && <BusinessPaymentHistory orders={selectedPR.purchaseOrders} auditLogs={selectedPR.auditLogs} />}
@@ -402,30 +394,28 @@ export default function BusinessOfficeEvaluationPage() {
               <h2 className="text-base font-semibold text-emerald-950">Recorded Business Office decision</h2>
               <p className="mt-2 text-sm font-semibold text-emerald-950">{businessDecisionLabel(selectedBusinessDecision)}</p>
               {selectedBusinessDecision.remarks && <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-emerald-950 [overflow-wrap:anywhere]">{selectedBusinessDecision.remarks}</p>}
-              <BusinessVerificationDetails decision={selectedBusinessDecision} />
               <p className="mt-3 break-words border-t border-emerald-200 pt-3 text-xs leading-5 text-emerald-900 [overflow-wrap:anywhere]">{selectedBusinessDecision.actor.email} · {new Date(selectedBusinessDecision.createdAt).toLocaleString()}</p>
             </section>}
 
-            {selectedAdminReturn && <section className="rounded-xl border border-amber-300 bg-amber-50 p-4" role="status">
-              <h2 className="text-base font-semibold text-amber-950">Admin returned this evaluation</h2>
-              <p className="mt-2 text-sm leading-6 text-amber-950">Your previous fiscal review is filled in below. Address the Admin Office feedback, confirm the checks, and resubmit this same request for Admin approval.</p>
-            </section>}
-
-            {selectedPR.isDirectPoBypass && <section className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-              <h2 className="text-base font-semibold text-emerald-950">Executive pre-approval on file</h2>
-              <p className="mt-2 text-sm leading-6 text-emerald-900">{isDecisionHistoryRecord ? 'This saved proof accompanied the fast-track request.' : 'Verify the budget ledger allocation and confirm dispatch to the Admin Office.'}</p>
+            {selectedPR.adminProofFilePath && <section className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+              <h2 className="text-base font-semibold text-emerald-950">Saved approval document</h2>
               {selectedPR.adminProofFilePath && <a href={selectedPR.adminProofFilePath} target="_blank" rel="noreferrer" className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-lg border border-emerald-300 bg-white px-3 text-sm font-semibold text-emerald-900 hover:bg-emerald-100">
-                View executive letter<ExternalLink className="size-4 shrink-0" aria-hidden="true" /><span className="sr-only">(opens in a new tab)</span>
+                View approval document<ExternalLink className="size-4 shrink-0" aria-hidden="true" /><span className="sr-only">(opens in a new tab)</span>
               </a>}
             </section>}
 
             <BusinessSection title="Requested items" description={`${itemsList.length} line item${itemsList.length === 1 ? '' : 's'} in this request.`}>
               <ol className="space-y-3">{itemsList.map((item, idx) => {
                 const unitPrice = item.unitPrice || 0;
-                return <li key={idx} className="min-w-0 rounded-lg border border-slate-200 p-3">
-                  <p className="text-xs text-slate-600">Item {idx + 1}</p>
-                  <p className="mt-1 whitespace-pre-wrap break-words text-sm font-medium leading-6 text-slate-900 [overflow-wrap:anywhere]">{item.itemName}</p>
-                  <dl className="mt-3 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-3">
+                const { shortName, category, specifications } = describeItem(item.itemName, item.details);
+                return <li key={idx} className="grid min-w-0 items-start gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                  <div className="min-w-0">
+                    <p className="text-xs text-slate-600">Item {idx + 1}</p>
+                    <p className="mt-1 break-words text-sm font-medium leading-6 text-slate-900 [overflow-wrap:anywhere]">{shortName}</p>
+                    {category && <p className="text-xs text-slate-600">{category}</p>}
+                    {specifications && <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700 [overflow-wrap:anywhere]">{specifications}</p>}
+                  </div>
+                  <dl className="flex min-w-0 flex-wrap gap-x-6 gap-y-2">
                     <div><dt className="text-xs text-slate-600">Quantity</dt><dd className="mt-1 text-sm font-semibold tabular-nums text-slate-900">{item.quantity}</dd></div>
                     {hasPrices && <><div className="min-w-0"><dt className="text-xs text-slate-600">Unit price</dt><dd className="mt-1 break-words text-sm tabular-nums text-slate-900 [overflow-wrap:anywhere]">{unitPrice > 0 ? `₱${unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}` : '—'}</dd></div><div className="min-w-0"><dt className="text-xs text-slate-600">Subtotal</dt><dd className="mt-1 break-words text-sm font-semibold tabular-nums text-slate-900 [overflow-wrap:anywhere]">{unitPrice > 0 ? `₱${(unitPrice * item.quantity).toLocaleString(undefined, { minimumFractionDigits: 2 })}` : '—'}</dd></div></>}
                   </dl>
@@ -438,26 +428,33 @@ export default function BusinessOfficeEvaluationPage() {
               </>}
               history={selectedPR.auditLogs?.length ? <BusinessProgressHistory auditLogs={selectedPR.auditLogs} embedded /> : <Card><p className="text-sm text-slate-600">No workflow events recorded.</p></Card>} />
 
-            <div id="business-decision-controls" tabIndex={-1} className="min-w-0 space-y-4">
-            {!isDecisionHistoryRecord && <BusinessSection title="Fiscal verification" description="Confirm both checks before recording any evaluation outcome.">
-              {verificationError && <ErrorBanner>{systemError}</ErrorBanner>}
-              <p className={`mb-4 text-sm font-medium ${checksComplete === 2 ? 'text-emerald-800' : 'text-slate-700'}`}>{checksComplete} of 2 verified</p>
-              <div className="business-verification-checks grid gap-3"><CheckItem id="gate-necessity" checked={necessityVerified} onChange={setNecessityVerified} label="Purchase necessity verified" description="Item specifications and departmental requirements have been reviewed." /><CheckItem id="gate-budget" checked={budgetAvailable} onChange={setBudgetAvailable} label="Budget availability confirmed" description="Funds are available under the department allocation code." /></div>
-            </BusinessSection>}
-
-            {!isDecisionHistoryRecord && <BusinessSection title="Business Office decision" description={selectedAdminReturn ? 'Revise your fiscal evaluation before sending it back to Admin.' : 'Choose the outcome to record for this request.'}>
+            <div id="business-decision-controls" tabIndex={-1} hidden={isDecisionHistoryRecord} className="min-w-0">
+            {!isDecisionHistoryRecord && <BusinessSection title="Business Office decision">
               {decisionError && <ErrorBanner>{systemError}</ErrorBanner>}
-              {selectedAdminReturn ? <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-900">Resubmit to Admin Office</p> : <DecisionButtonGroup value={evaluationAction} onChange={setEvaluationAction} approveLabel="Approve" returnLabel="Return for correction" declineLabel="Decline" />}
+              {selectedAdminReturn && !revision ? <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-900">Resubmit to Admin Office</p> : <DecisionButtonGroup value={evaluationAction} onChange={(action) => {
+                if (revision && action !== evaluationAction) {
+                  setOtherRemarks(remarks);
+                  setRemarks(otherRemarks);
+                }
+                setEvaluationAction(action);
+                if (action === 'RETURN_FOR_CORRECTION') {
+                  requestAnimationFrame(() => {
+                    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                    decisionReasonRef.current?.scrollIntoView({ block: 'nearest', behavior: reducedMotion ? 'instant' : 'smooth' });
+                  });
+                }
+              }} revision={revision} approveLabel={revision ? 'Revise fiscal evaluation' : 'Approve'}
+                returnLabel={revision ? 'Forward for correction' : 'Return for correction'} />}
               {fieldErrors?.action?._errors && <FieldError>{fieldErrors.action._errors[0]}</FieldError>}
-              {selectedAdminReturn && <div className="mt-5 border-t border-slate-200 pt-5">
+              {selectedAdminReturn && evaluationAction === 'APPROVE' && <div className="mt-5 border-t border-slate-200 pt-5">
                 <FieldLabel htmlFor="business-remarks">Revised fiscal evaluation and response to Admin</FieldLabel>
-                <textarea id="business-remarks" required minLength={5} rows={4} className={inputClass(!!fieldErrors?.remarks)} value={remarks} onChange={(e) => setRemarks(e.target.value)} aria-invalid={Boolean(fieldErrors?.remarks?._errors?.length)} aria-describedby={`business-remarks-help${fieldErrors?.remarks?._errors?.length ? ' business-remarks-error' : ''}`} />
+                <textarea id="business-remarks" required minLength={5} rows={4} placeholder="Explain how the revised evaluation addresses Admin feedback." className={inputClass(!!fieldErrors?.remarks)} value={remarks} onChange={(e) => setRemarks(e.target.value)} aria-invalid={Boolean(fieldErrors?.remarks?._errors?.length)} aria-describedby={`business-remarks-help${fieldErrors?.remarks?._errors?.length ? ' business-remarks-error' : ''}`} />
                 <p id="business-remarks-help" className="mt-2 text-xs leading-5 text-slate-600">At least 5 characters. Explain the revised review and how it addresses Admin feedback.</p>
                 {fieldErrors?.remarks?._errors && <FieldError id="business-remarks-error">{fieldErrors.remarks._errors[0]}</FieldError>}
               </div>}
-              {(evaluationAction === 'RETURN_FOR_CORRECTION' || evaluationAction === 'DECLINE') && <div className="mt-5 border-t border-slate-200 pt-5">
-                <FieldLabel htmlFor="business-remarks">{evaluationAction === 'RETURN_FOR_CORRECTION' ? 'Corrections required' : 'Reason for declining'}</FieldLabel>
-                <textarea id="business-remarks" required rows={4} className={inputClass(!!fieldErrors?.remarks)} placeholder={evaluationAction === 'RETURN_FOR_CORRECTION' ? 'Specify the corrections required…' : 'Document the reason for declining this request…'} value={remarks} onChange={(e) => setRemarks(e.target.value)} aria-invalid={Boolean(fieldErrors?.remarks?._errors?.length)} aria-describedby={`business-remarks-help${fieldErrors?.remarks?._errors?.length ? ' business-remarks-error' : ''}`} />
+              {evaluationAction === 'RETURN_FOR_CORRECTION' && <div ref={decisionReasonRef} className="business-decision-reason mt-5 border-t border-slate-200 pt-5">
+                <FieldLabel htmlFor="business-remarks">{forwarding ? 'Instructions for the Requesting Office' : 'Reason for return'}</FieldLabel>
+                <textarea id="business-remarks" required rows={4} className={inputClass(!!fieldErrors?.remarks)} placeholder="Specify what the Requesting Office needs to correct." value={remarks} onChange={(e) => setRemarks(e.target.value)} aria-invalid={Boolean(fieldErrors?.remarks?._errors?.length)} aria-describedby={`business-remarks-help${fieldErrors?.remarks?._errors?.length ? ' business-remarks-error' : ''}`} />
                 <p id="business-remarks-help" className="mt-2 text-xs leading-5 text-slate-600">At least 5 characters. Give the Requesting Office a clear explanation.</p>
                 {fieldErrors?.remarks?._errors && <FieldError id="business-remarks-error">{fieldErrors.remarks._errors[0]}</FieldError>}
               </div>}
@@ -469,8 +466,10 @@ export default function BusinessOfficeEvaluationPage() {
             </>}
             </div>
           </>}
-          {selectedPR && !isDecisionHistoryRecord && <BusinessEvaluationActionBar description={actionDescription} title={selectedAdminReturn ? 'Resubmit revised evaluation' : evaluationAction === 'APPROVE' ? 'Approve request' : evaluationAction === 'RETURN_FOR_CORRECTION' ? 'Return for correction' : evaluationAction === 'DECLINE' ? 'Decline request' : 'Select an outcome'}>
-            <ActionButton type="submit" aria-describedby="business-decision-explanation" disabled={isPending}>{isPending ? 'Saving…' : selectedAdminReturn ? 'Resubmit to Admin' : 'Submit evaluation'}</ActionButton>
+          {selectedPR && !isDecisionHistoryRecord && <BusinessEvaluationActionBar key={selectedPR.id} description={decisionHelp || actionDescription}>
+            <DecisionSubmit office="business" action={evaluationAction} revision={selectedAdminReturn}
+              pending={isPending} disabled={Boolean(decisionHelp)}
+              describedBy={decisionHelp || actionDescription ? 'business-decision-explanation' : undefined} />
           </BusinessEvaluationActionBar>}
         </form>
       </ReviewWorkspace>
