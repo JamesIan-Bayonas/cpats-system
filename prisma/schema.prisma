@@ -43,6 +43,7 @@ enum PRStatus {
   Ready_for_Purchase
   Received_and_Closed
   Declined
+  Pending_Business_Revision
 }
 
 enum ConditionNote {
@@ -84,6 +85,7 @@ model Department {
 }
 
 model User {
+  clearanceReads ClearanceRead[]
   id           String       @id @default(uuid())
   email        String       @unique
   passwordHash String
@@ -140,6 +142,7 @@ model AccountManagementEvent {
 }
 
 model PurchaseRequest {
+  clearanceReads ClearanceRead[]
   id                  String          @id @default(uuid())
   departmentId        String
   department          Department      @relation(fields: [departmentId], references: [id], onDelete: Restrict)
@@ -176,6 +179,18 @@ model RequestDraft {
   updatedAt          DateTime @updatedAt
 
   @@index([ownerId, departmentId, submittedAt, updatedAt, id])
+}
+
+model ClearanceRead {
+  userId    String
+  requestId String
+  version   String @db.VarChar(100)
+  viewedAt  DateTime @default(now())
+  user      User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  request   PurchaseRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@id([userId, requestId, version])
+  @@index([requestId])
 }
 
 model PurchaseOrder {
@@ -275,9 +290,9 @@ model ReceivingReport {
   id                  String        @id @default(uuid())
   purchaseOrderId     String
   purchaseOrder       PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
-  condition           ConditionNote
-  invoiceFilePath     String
-  asssetImageFilePath String        
+  condition           ConditionNote?
+  invoiceFilePath     String?
+  asssetImageFilePath String?
   remarks             String?       @db.Text
   assetUnits          AssetUnit[]
   createdAt           DateTime      @default(now())
