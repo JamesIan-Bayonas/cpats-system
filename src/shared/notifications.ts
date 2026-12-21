@@ -53,7 +53,7 @@ const REQUESTER_UPDATES: Partial<Record<PRStatus, { title: string; description: 
   },
   [PRStatus.Ready_for_Purchase]: {
     title: 'Your purchase is ready for receiving',
-    description: 'Financial clearance was recorded. The Receiving Custodian can inspect the delivery when it arrives.',
+    description: 'Financial clearance was recorded. The Receiving Custodian can finalize receiving once all items arrive and the RR and any required MR are complete.',
   },
   [PRStatus.Received_and_Closed]: {
     title: 'Your request is complete',
@@ -145,22 +145,30 @@ export async function dispatchNotificationForAuditLog(auditLogId: string): Promi
         select: { id: true },
       }));
 
+    const fiscalRevision = auditLog.previousState === PRStatus.Pending_Business_Revision && auditLog.actor.role === Role.Business_Office;
+    const forwarded = fiscalRevision && auditLog.newState === PRStatus.Returned_for_Correction;
+    const revised = fiscalRevision && auditLog.newState === PRStatus.Pending_Admin_Approval;
+    const corrected = auditLog.previousState === PRStatus.Returned_for_Correction &&
+      auditLog.newState === PRStatus.Pending_Business_Approval && auditLog.actor.role === Role.Requesting_Office;
     const target = onlineCheckoutPending ? undefined : onlineNotice || NOTIFICATION_TARGETS[auditLog.newState];
-    const requesterUpdate = onlineNotice
+    const requesterUpdate = forwarded
+      ? { title: 'Corrections requested after Admin review', description: 'Open Track Requests to review Admin feedback and Business Office instructions, then correct the same request.' }
+      : onlineNotice
       ? { title: onlineNotice.title, description: onlineNotice.description }
       : onlineCheckoutPending
       ? { title: 'Purchase order prepared for your request', description: 'Purchasing prepared the online purchase order and is gathering checkout evidence for Business Office review.' }
       : auditLog.actor.role === Role.Requesting_Office
       ? undefined
       : auditLog.actor.role === Role.Business_Office &&
-          auditLog.previousState === PRStatus.Returned_for_Correction &&
+          (auditLog.previousState === PRStatus.Returned_for_Correction || auditLog.previousState === PRStatus.Pending_Business_Revision) &&
           auditLog.newState === PRStatus.Pending_Admin_Approval
         ? { title: 'Business Office resubmitted your request', description: 'The Business Office revised its fiscal evaluation and sent the same request back to Admin for approval.' }
         : requestingOfficeUpdate(auditLog.newState, auditLog.actor.role);
+    const adminReturn = auditLog.newState === PRStatus.Returned_for_Correction || auditLog.newState === PRStatus.Pending_Business_Revision;
     const businessUpdate = auditLog.actor.role === Role.Admin_Office &&
-      (auditLog.newState === PRStatus.Returned_for_Correction || auditLog.newState === PRStatus.Declined)
+      (adminReturn || auditLog.newState === PRStatus.Declined)
       ? {
-          title: auditLog.newState === PRStatus.Returned_for_Correction ? 'Admin returned your evaluation for revision' : 'Admin declined a request you evaluated',
+          title: adminReturn ? 'Admin returned your evaluation for revision' : 'Admin declined a request you evaluated',
           actionPath: '/dashboard/pr/evaluate-business',
         }
       : undefined;
@@ -182,7 +190,10 @@ export async function dispatchNotificationForAuditLog(auditLogId: string): Promi
       const recipientTarget = recipient.role === Role.Requesting_Office
         ? requesterUpdate && { title: requesterUpdate.title, actionPath: `${TRACK_REQUESTS_PATH}?prId=${auditLog.prId}&auditLogId=${auditLog.id}` }
         : businessUpdate && recipient.role === Role.Business_Office ? businessUpdate
-        : target && recipient.role === target.role ? target : undefined;
+        : target && recipient.role === target.role ? {
+            ...target, title: revised ? 'Revised fiscal evaluation awaiting approval'
+              : corrected ? 'Corrected request awaiting fiscal evaluation' : target.title,
+          } : undefined;
       if (!recipientTarget) continue;
       const actionPath = recipient.role === Role.Requesting_Office
         ? recipientTarget.actionPath
@@ -190,7 +201,9 @@ export async function dispatchNotificationForAuditLog(auditLogId: string): Promi
       const message = recipient.role === Role.Requesting_Office && requesterUpdate
         ? `${reference}: ${requesterUpdate.description}`
         : recipient.role === Role.Business_Office && businessUpdate
-        ? `${reference}: The Admin Office ${auditLog.newState === PRStatus.Returned_for_Correction ? 'returned this request for fiscal revision. Open the Business Office queue to review the remarks and resubmit.' : 'declined this request. Open decision history to review the reason.'}`
+        ? `${reference}: The Admin Office ${adminReturn ? 'returned this request for fiscal revision. Open the Business Office queue to review the feedback and choose the next action.' : 'declined this request. Open decision history to review the reason.'}`
+        : revised ? reference + ': Business Office revised the fiscal evaluation. Review the response and record your decision.'
+        : corrected ? reference + ': The requesting department corrected and resubmitted this request. Review the updated details.'
         : onlineNotice ? `${reference}: ${onlineNotice.description}`
         : `${reference} from ${auditLog.purchaseRequest.department.name} is now at ${auditLog.newState.replaceAll('_', ' ')}.`;
       const notification = await prisma.notification.upsert({

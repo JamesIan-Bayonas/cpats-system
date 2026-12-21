@@ -42,9 +42,13 @@ test('requester guidance preserves correction, decline reuse and private draft d
   assert.match(text, /private to your account/); assert.match(text, /unsaved work/);
 });
 
-test('receiving guidance explicitly describes current damage closure and absent partial receiving', () => {
+test('receiving guidance keeps damaged and incomplete orders pending until ready', () => {
   const text = getWorkflowGuide(Role.Receiving_Custodian).answers.map((entry) => entry.answer).join(' ');
-  assert.match(text, /Received and Closed/); assert.match(text, /does not track a supplier return/); assert.match(text, /does not record per-item delivered quantities/);
+  assert.match(text, /saved Receiving Report/);
+  assert.match(text, /mark the MR as not required/);
+  assert.match(text, /Leave the order pending/);
+  assert.match(text, /pending until all items arrive/);
+  assert.doesNotMatch(text, /Select Damaged|Choose Good or Damaged|signed RR|signed Receiving Report|Check signatures/i);
 });
 
 test('read-only and account roles do not imply decision or asset registration authority', () => {

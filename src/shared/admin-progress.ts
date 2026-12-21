@@ -18,7 +18,7 @@ export function adminProgress(status: PRStatus, logs: readonly ProgressEvent[]) 
     entered(Role.Receiving_Custodian, PRStatus.Received_and_Closed),
   ];
   const stages: Partial<Record<PRStatus, number>> = {
-    Draft: 0, Pending_Business_Approval: 1, Pending_Admin_Approval: 2,
+    Draft: 0, Pending_Business_Approval: 1, Pending_Business_Revision: 1, Pending_Admin_Approval: 2,
     Approved_Awaiting_PO: 3, Awaiting_Check_Issuance: 3, Ready_for_Purchase: 4, Received_and_Closed: 5,
   };
   const current = stages[status];

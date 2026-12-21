@@ -12,7 +12,7 @@ const STAGES: Step[] = [
   { id: 'BUSINESS', label: '2. Fiscal Eval', roles: 'Business Office' },
   { id: 'ADMIN', label: '3. Admin Sign-Off', roles: 'VP Administration' },
   { id: 'PO', label: '4. PO & Clearance', roles: 'Purchasing / Finance' },
-  { id: 'RECEIVING', label: '5. Inspection', roles: 'Asset Custodian' },
+  { id: 'RECEIVING', label: '5. Receiving', roles: 'Receiving Custodian' },
   { id: 'CLOSED', label: '6. COA Audit', roles: 'Internal Audit' },
 ];
 
@@ -27,7 +27,9 @@ function ActiveIcon() {
 export function WorkflowStepper({ currentStatus }: { currentStatus: PRStatus }) {
   const getActiveIndex = (status: PRStatus): number => {
     switch (status) {
+      case PRStatus.Returned_for_Correction:
       case PRStatus.Draft: return 0;
+      case PRStatus.Pending_Business_Revision:
       case PRStatus.Pending_Business_Approval: return 1;
       case PRStatus.Pending_Admin_Approval: return 2;
       case PRStatus.Approved_Awaiting_PO:
@@ -54,7 +56,7 @@ export function WorkflowStepper({ currentStatus }: { currentStatus: PRStatus }) 
               }`}>
                 {isDone ? <><CheckIcon /><span>Completed</span></> : isCurrent ? <><ActiveIcon /><span>Active</span></> : <span>Upcoming</span>}
               </span>
-              <span className="text-xs font-bold text-slate-800 mt-0.5">{stage.label}</span>
+              <span className="text-xs font-bold text-slate-800 mt-0.5">{isCurrent && currentStatus === PRStatus.Pending_Business_Revision ? '2. Fiscal revision' : isCurrent && currentStatus === PRStatus.Returned_for_Correction ? '1. Request correction' : stage.label}</span>
               <span className="text-[10px] text-slate-400">{stage.roles}</span>
             </li>
           );
