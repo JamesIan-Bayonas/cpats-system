@@ -1,9 +1,32 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { PRStatus } from '@prisma/client';
-import { currentStageSince, emptyQueueFilters, matchesQueueFilters, submittedDay, waitingTimeLabel } from '../src/shared/queue-insights';
+import { PRStatus, Role } from '@prisma/client';
+import { orderBusinessTasks, currentStageSince, emptyQueueFilters, isFiscalResubmission, isRequesterResubmission, matchesQueueFilters, submittedDay, waitingTimeLabel } from '../src/shared/queue-insights';
 import { QueueFilters } from '../src/components/ui/QueueFilters';
+
+test('Admin review distinguishes a revised fiscal evaluation from first-time forwarding', () => {
+  const first = { createdAt: '2026-12-08T01:00:00Z', previousState: PRStatus.Pending_Business_Approval, newState: PRStatus.Pending_Admin_Approval, actor: { role: Role.Business_Office } };
+  const revised = { ...first, createdAt: '2026-12-10T01:00:00Z', previousState: PRStatus.Returned_for_Correction };
+  const record = { status: PRStatus.Pending_Admin_Approval, createdAt: first.createdAt, auditLogs: [first, revised] };
+  assert.equal(isFiscalResubmission(record), true);
+  assert.equal(waitingTimeLabel(record, Date.parse('2026-12-10T03:00:00Z')), 'In current stage: less than 1 day');
+  assert.equal(isFiscalResubmission({ ...record, auditLogs: [first] }), false);
+  assert.equal(isFiscalResubmission({ ...record, status: PRStatus.Approved_Awaiting_PO }), false);
+  assert.equal(isFiscalResubmission({ ...record, auditLogs: [{ ...revised, actor: { role: Role.Requesting_Office } }] }), false);
+});
+
+test('only a current requester resubmission gets the correction cue and its own waiting time', () => {
+  const first = { createdAt: '2026-11-26T01:00:00Z', previousState: null, newState: PRStatus.Pending_Business_Approval, actor: { role: Role.Requesting_Office } };
+  const latest = { ...first, previousState: PRStatus.Returned_for_Correction, createdAt: '2026-12-10T01:00:00Z' };
+  const record = { status: PRStatus.Pending_Business_Approval, createdAt: first.createdAt, auditLogs: [first, latest] };
+  assert.equal(isRequesterResubmission(record), true);
+  assert.equal(waitingTimeLabel(record, Date.parse('2026-12-10T03:00:00Z')), 'In current stage: less than 1 day');
+  assert.equal(waitingTimeLabel(record, Date.parse('2026-12-12T03:00:00Z')), 'In current stage: 2 days');
+  assert.equal(isRequesterResubmission({ ...record, auditLogs: [first] }), false);
+  assert.equal(isRequesterResubmission({ ...record, status: PRStatus.Returned_for_Correction }), false);
+  assert.equal(isRequesterResubmission({ ...record, auditLogs: [{ ...latest, actor: { role: Role.Admin_Office } }] }), false);
+});
 
 test('inclusive submitted dates use Philippine calendar days, including the UTC boundary', () => {
   const record = { createdAt: '2026-10-12T16:00:00Z', department: 'Office A', status: PRStatus.Pending_Admin_Approval };
@@ -46,4 +69,17 @@ test('filter controls expose invalid-range feedback and preserve selected option
   assert.match(html, /role="alert"/); assert.match(html, /aria-invalid="true"/);
   assert.match(html, /Earlier office/); assert.match(html, /Returned for Correction/);
   assert.match(html, /type="button"/); assert.match(html, /not a deadline/);
+});
+
+test('business lists sort by latest action and keep view-only orders accessible after pending work', () => {
+  const status = PRStatus.Pending_Business_Approval;
+  const tasks = [
+    { id: 'ordinary', createdAt: '2026-12-10' },
+    { id: 'corrected', createdAt: '2026-11-01', timing: { status, createdAt: '2026-11-01',
+      auditLogs: [{ createdAt: '2026-12-11', newState: status, previousState: PRStatus.Returned_for_Correction }] } },
+    { id: 'visible', viewOnly: true, createdAt: '2026-12-14' },
+    { id: 'checkout', queueDate: '2026-12-12', createdAt: '2026-11-01' },
+  ];
+  assert.deepEqual(orderBusinessTasks(tasks, false).map(t => t.id), ['checkout', 'corrected', 'ordinary', 'visible']);
+  assert.deepEqual(orderBusinessTasks(tasks, true).map(t => t.id), ['ordinary', 'corrected', 'checkout', 'visible']);
 });

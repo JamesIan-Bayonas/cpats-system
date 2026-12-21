@@ -28,11 +28,13 @@ export function QueueFilters({ records, value, onChange, showStatus = true, onCl
     <p className="text-xs leading-5 text-slate-600">Submitted dates use Philippine time. Waiting time uses the latest recorded entry into the current stage; it is not a deadline.</p>
   </div>;
 }
-export function WaitingTime({ record }: { record: QueueTiming }) {
+export function WaitingTime({ record, compact = false }: { record: QueueTiming; compact?: boolean }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
-  return <span className="mt-2 block break-words text-xs leading-5 text-slate-600 [overflow-wrap:anywhere]">{waitingTimeLabel(record, now)}</span>;
+  const label = waitingTimeLabel(record, now);
+  const displayLabel = compact ? label.replace(/^In current stage: (.)/, (_, initial: string) => initial.toUpperCase()) : label;
+  return <span className="mt-2 block break-words text-xs leading-5 text-slate-600 [overflow-wrap:anywhere]">{displayLabel}</span>;
 }

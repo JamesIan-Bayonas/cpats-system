@@ -1,3 +1,5 @@
+import * as clearanceRead from '../src/shared/clearance-read';
+import { receiptChoices, receiptState, blankReceivingForm, blankFormItem } from '../src/shared/receiving-forms';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -8,8 +10,10 @@ import { QueueFetchSchema } from '../src/validation/queue.schema';
 
 function handler(user: { role: Role; departmentId: string } | null) {
   const reads: { model: string; query: Record<string, unknown> }[] = [];
-  const prisma = Object.fromEntries(['purchaseRequest', 'purchaseOrder'].map(model => [model, { findMany: async (query: Record<string, unknown>) => { reads.push({ model, query }); return []; } }]));
+  const prisma = Object.fromEntries(['purchaseRequest', 'purchaseOrder'].map(model => [model, { count: async (query: Record<string, unknown>) => { reads.push({ model, query }); return 4; }, findMany: async (query: Record<string, unknown>) => { reads.push({ model, query }); return []; } }]));
   const modules: Record<string, unknown> = {
+    '@/shared/clearance-read': clearanceRead,
+    '@/shared/receiving-forms': { receiptChoices },
     '@prisma/client': { Role, PRStatus }, '@/shared/prisma': { prisma }, '@/validation/queue.schema': { QueueFetchSchema },
     'next/server': { NextResponse: { json: (body: unknown, options: { status: number }) => ({ body, status: options.status }) } },
     '@/shared/rbac': { authorizeRequest: async () => user ? { success: true, user } : { success: false, response: { status: 401 } } },
@@ -49,7 +53,7 @@ test('Financial Clearance gates both the request list and its POs on checkout su
     { purchaseMethod: null }, { purchaseMethod: { not: 'ONLINE_CASH' } }, { onlinePurchase: { isNot: null } },
   ] };
   assert.equal(JSON.stringify(query.where), JSON.stringify({ OR: [
-    { status: { in: [PRStatus.Pending_Business_Approval, PRStatus.Returned_for_Correction] } },
+    { status: { in: [PRStatus.Pending_Business_Approval, PRStatus.Returned_for_Correction, PRStatus.Pending_Business_Revision] } },
     { status: PRStatus.Awaiting_Check_Issuance, purchaseOrders: { some: eligibleOrders } },
   ] }));
   assert.equal(JSON.stringify((query.include as { purchaseOrders: { where: unknown } }).purchaseOrders.where), JSON.stringify(eligibleOrders));
@@ -65,4 +69,36 @@ test('guests cannot read queue data', async () => {
   const route = handler(null);
   assert.equal((await route.call({ role: Role.Receiving_Custodian })).status, 401);
   assert.equal(route.reads.length, 0);
+});
+
+test('receiving counts require complete current revisions and an MR decision', () => {
+  const payload = { ...blankReceivingForm(), date: '2026-12-13', number: '1', items: [{
+    ...blankFormItem(), quantity: '1', invoiceQuantity: '1', receivedQuantity: '1', unit: 'pc', description: 'Laptop',
+  }] };
+  const rr = { kind: 'RR', version: 1, revisions: [{ id: 'a', version: 1, payload }] };
+  const mr = { kind: 'MR', version: 1, revisions: [{ id: 'b', version: 1, payload }] };
+  assert.equal(receiptState(receiptChoices([rr])).ready, false);
+  assert.equal(receiptState(receiptChoices([rr]), { rr: 'a', mr: 'NOT_REQUIRED' }).ready, true);
+  assert.equal(receiptState(receiptChoices([rr, mr])).ready, true);
+  assert.equal(receiptState(receiptChoices([{ ...rr, version: 2 }, mr])).ready, false);
+  assert.equal(receiptState(receiptChoices([rr, { ...mr, revisions: [{ ...mr.revisions[0], payload: blankReceivingForm() }] }])).ready, false);
+  const multiple = receiptChoices([rr, mr, { ...mr, revisions: [{ ...mr.revisions[0], id: 'c' }] }]);
+  assert.equal(receiptState(multiple).ready, false);
+  assert.equal(receiptState(multiple, { rr: 'a', mr: 'c' }).ready, true);
+  assert.equal(receiptState(multiple, { rr: 'a', mr: 'old' }).ready, false);
+});
+
+test('clearance badge counts only actionable requests for Business Office', async () => {
+  const body = { role: Role.Business_Office, clearanceCountOnly: true };
+  for (const role of [Role.Requesting_Office, Role.Global_Auditor, Role.Admin_Office]) {
+    const route = handler({ role, departmentId: 'test' });
+    assert.equal((await route.call(body)).status, 403);
+    assert.equal(route.reads.length, 0);
+  }
+  const route = handler({ role: Role.Business_Office, departmentId: 'test' });
+  const result = await route.call(body);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), { status: 200, body: { success: true, count: 4 } });
+  const query = JSON.stringify(route.reads[0].query);
+  assert.match(query, /Awaiting_Check_Issuance.*isCheckIssued":false.*ONLINE_CASH.*AWAITING_BO.*AUTHORIZED/);
+  assert.doesNotMatch(query, /AWAITING_ADMIN|RETURNED|Pending_Business_Approval/);
 });
